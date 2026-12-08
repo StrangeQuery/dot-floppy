@@ -1,14 +1,48 @@
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace Floppynet;
 
+/// <summary>A README as a reader shows it: paragraphs of styled runs. Everything else in the RTF is skipped.</summary>
+public sealed record RtfDocument(IReadOnlyList<RtfParagraph> Paragraphs)
+{
+    public RtfDocument() : this(Array.Empty<RtfParagraph>()) { }
+
+    /// <summary>Runs joined, paragraphs joined by line feeds.</summary>
+    public string PlainText => string.Join("\n", Paragraphs.Select(p => string.Concat(p.Runs.Select(r => r.Text))));
+
+    public bool Equals(RtfDocument? other) => other is not null && Paragraphs.SequenceEqual(other.Paragraphs);
+    public override int GetHashCode() => Paragraphs.Count;
+}
+
+public enum RtfAlignment { Left, Center, Right }
+
+public sealed record RtfParagraph(RtfAlignment Alignment, IReadOnlyList<RtfRun> Runs)
+{
+    public RtfParagraph() : this(RtfAlignment.Left, Array.Empty<RtfRun>()) { }
+    public RtfParagraph(params RtfRun[] runs) : this(RtfAlignment.Left, runs) { }
+
+    public bool Equals(RtfParagraph? other) => other is not null && Alignment == other.Alignment && Runs.SequenceEqual(other.Runs);
+    public override int GetHashCode() => HashCode.Combine(Alignment, Runs.Count);
+}
+
+/// <param name="Size">Half points.</param>
+/// <param name="Color">Red, green, blue; null is the reader's own ink.</param>
+/// <param name="Link">A live link: only http, https and mailto addresses are ever set here.</param>
+public sealed record RtfRun(string Text, bool Bold = false, bool Italic = false, bool Underline = false, bool Strike = false,
+                            int Size = Rtf.DefaultSize, RtfColor? Color = null, string? Link = null);
+
+public readonly record struct RtfColor(byte Red, byte Green, byte Blue);
+
 /// <summary>
-/// The two things the library needs to do with a README: write plain text as RTF, and read any RTF README
-/// as plain text by the rule in the format's description. Showing a README with its styling is an app's job; on
-/// Windows a rich text box reads and writes these bytes directly.
+/// Reading and writing READMEs by the rules in the spec (section 7, "The README", and 7.3, "Reading, Exactly").
+/// An app shows a README from <see cref="Parse"/> and saves one through <see cref="Write"/>; it never hands the
+/// bytes to a system's own RTF reader, which would show or fetch things the format does not allow.
 /// </summary>
 public static class Rtf
 {
+    public const int DefaultSize = 24;
+
     /// <summary>Windows-1252 for bytes 0x80 to 0x9F. The five unassigned bytes map to themselves.</summary>
     private static readonly char[] Cp1252High =
     {
@@ -18,35 +52,130 @@ public static class Rtf
         '\u02DC', '\u2122', '\u0161', '\u203A', '\u0153', '\u009D', '\u017E', '\u0178',
     };
 
-    /// <summary>Groups whose text is never shown. Any group that starts with \* is skipped as well.</summary>
+    /// <summary>Groups whose text is never shown. Any other group that starts with \* is skipped as well.</summary>
     private static readonly HashSet<string> Skipped = new(StringComparer.Ordinal)
     {
-        "fonttbl", "colortbl", "stylesheet", "info", "pict", "object",
-        "header", "headerl", "headerr", "headerf", "footer", "footerl", "footerr", "footerf",
-        "footnote", "annotation", "filetbl", "revtbl", "listtable", "listoverridetable",
-        "fldinst", "themedata", "datastore", "generator",
+        "fonttbl", "stylesheet", "info", "pict", "object", "header", "headerl", "headerr", "headerf", "footer", "footerl",
+        "footerr", "footerf", "footnote", "annotation", "filetbl", "revtbl", "listtable", "listoverridetable", "themedata",
+        "datastore", "generator",
     };
 
     /// <summary>Control words that stand for one character.</summary>
     private static readonly Dictionary<string, char> Characters = new(StringComparer.Ordinal)
     {
-        ["par"] = '\n', ["line"] = '\n', ["tab"] = '\t',
-        ["emdash"] = '\u2014', ["endash"] = '\u2013', ["bullet"] = '\u2022',
+        ["line"] = '\n', ["tab"] = '\t', ["emdash"] = '\u2014', ["endash"] = '\u2013', ["bullet"] = '\u2022',
         ["lquote"] = '\u2018', ["rquote"] = '\u2019', ["ldblquote"] = '\u201C', ["rdblquote"] = '\u201D',
     };
 
+    private static readonly Regex Hyperlink = new(@"HYPERLINK\s+(?:""[^""]*""|\S+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
     public static bool IsRtf(ReadOnlySpan<byte> rtf) => rtf.StartsWith(Format.RtfSignature);
 
-    /// <summary>The README as plain text. Never throws: RTF that is cut off or malformed is read as far as it goes.</summary>
-    public static string ToPlainText(ReadOnlySpan<byte> rtf)
+    /// <summary>A link is live only for http, https and mailto, and only without characters that could break out of it.</summary>
+    public static bool IsSafeLink(string? url)
     {
-        var text = new StringBuilder();
-        var groups = new Stack<(bool Skip, int Uc)>();
-        bool skip = false;   // inside a group whose text is not shown
-        int uc = 1;          // how many characters follow each \u as its stand-in
-        int pending = 0;     // stand-in characters still to pass over
+        if (url is null) return false;
+        if (!(url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || url.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+              || url.StartsWith("mailto:", StringComparison.OrdinalIgnoreCase))) return false;
+        foreach (char c in url)
+            if (c <= ' ' || c is '"' or '<' or '>' or '\\' or '{' or '}') return false;
+        return true;
+    }
+
+    /// <summary>The README as plain text. Never throws: RTF that is cut off or malformed is read as far as it goes.</summary>
+    public static string ToPlainText(ReadOnlySpan<byte> rtf) => Parse(rtf).PlainText;
+
+    // ---- reading
+
+    private sealed class Field
+    {
+        public readonly List<char> Instruction = new();
+        public string? Url;
+    }
+
+    private enum Destination { Shown, Skip, ColorTable, FieldInstruction }
+
+    private struct Group
+    {
+        public Destination Destination;
+        public int Uc;
+        public bool Bold, Italic, Underline, Strike;
+        public int Size;
+        public int Cf;
+        public Field? Field;
+        public Field? Link;
+        public bool InstructionRoot;
+
+        public static Group Start => new() { Destination = Destination.Shown, Uc = 1, Size = DefaultSize };
+    }
+
+    private readonly record struct Style(bool Bold, bool Italic, bool Underline, bool Strike, int Size, RtfColor? Color, string? Link);
+
+    private sealed class Run
+    {
+        public readonly List<char> Units = new();
+        public required Style Style;
+    }
+
+    /// <summary>Reads a README into paragraphs of styled runs. Never throws: RTF that is cut off or malformed is read as far as it goes.</summary>
+    public static RtfDocument Parse(ReadOnlySpan<byte> rtf)
+    {
+        var paragraphs = new List<(RtfAlignment Alignment, List<Run> Runs)>();
+        var runs = new List<Run>();
+        var alignment = RtfAlignment.Left;
+        var colors = new List<RtfColor?>();
+        (int R, int G, int B)? colorPart = null;
+        var stack = new Stack<Group>();
+        var g = Group.Start;
+        int pending = 0;     // stand-in characters still to pass over after a \u
         bool star = false;   // just saw \*: the next control word names a group to skip
-        int paragraphEnd = -1;  // where the text stood after the last \par, so a final one adds no empty paragraph
+
+        void EndParagraph()
+        {
+            paragraphs.Add((alignment, runs));
+            runs = new List<Run>();
+        }
+
+        void Emit(char code)
+        {
+            if (pending > 0) { pending--; return; }
+            switch (g.Destination)
+            {
+                case Destination.Skip:
+                    return;
+                case Destination.ColorTable:
+                    if (code == ';')
+                    {
+                        colors.Add(colorPart is { } p ? new RtfColor((byte)p.R, (byte)p.G, (byte)p.B) : null);
+                        colorPart = null;
+                    }
+                    return;
+                case Destination.FieldInstruction:
+                    if (g.Field is { } field && field.Instruction.Count < 4096) field.Instruction.Add(code);
+                    return;
+                default:
+                    var style = new Style(g.Bold, g.Italic, g.Underline, g.Strike, g.Size,
+                                          g.Cf < colors.Count ? colors[g.Cf] : null, g.Link?.Url);
+                    if (runs.Count > 0 && runs[^1].Style == style) runs[^1].Units.Add(code);
+                    else
+                    {
+                        var run = new Run { Style = style };
+                        run.Units.Add(code);
+                        runs.Add(run);
+                    }
+                    return;
+            }
+        }
+
+        void CloseGroup()
+        {
+            if (g.InstructionRoot && g.Field is { } field)
+            {
+                var url = HyperlinkTarget(new string(field.Instruction.ToArray()));
+                field.Url = IsSafeLink(url) ? url : null;
+            }
+            if (stack.Count > 0) g = stack.Pop();
+        }
 
         int i = 0, n = rtf.Length;
         while (i < n)
@@ -54,13 +183,14 @@ public static class Rtf
             byte b = rtf[i++];
             if (b == '{')
             {
-                groups.Push((skip, uc));
+                stack.Push(g);
+                g.InstructionRoot = false;
                 pending = 0;
                 star = false;
             }
             else if (b == '}')
             {
-                if (groups.Count > 0) (skip, uc) = groups.Pop();
+                CloseGroup();
                 pending = 0;
                 star = false;
             }
@@ -75,11 +205,12 @@ public static class Rtf
                     string word = Encoding.ASCII.GetString(rtf[start..i]);
                     bool negative = false, hasNumber = false;
                     long number = 0;
-                    if (i < n && rtf[i] == '-' && i + 1 < n && IsDigit(rtf[i + 1])) { negative = true; i++; }
+                    if (i + 1 < n && rtf[i] == '-' && IsDigit(rtf[i + 1])) { negative = true; i++; }
                     int digits = 0;
                     while (i < n && digits < 10 && IsDigit(rtf[i])) { number = number * 10 + (rtf[i] - '0'); i++; digits++; hasNumber = true; }
                     if (negative) number = -number;
                     if (i < n && rtf[i] == ' ') i++;
+                    bool on = !hasNumber || number != 0;
 
                     if (word == "bin")
                     {
@@ -90,56 +221,99 @@ public static class Rtf
                     }
                     if (star)
                     {
-                        skip = true;
                         star = false;
+                        if (word == "fldinst" && g.Destination != Destination.Skip)
+                        {
+                            g.Destination = Destination.FieldInstruction;
+                            g.InstructionRoot = true;
+                        }
+                        else g.Destination = Destination.Skip;
                         continue;
                     }
                     if (pending > 0) { pending--; continue; }
-                    if (word == "uc") { uc = hasNumber ? (int)Math.Clamp(number, 0, 1000) : 1; }
+
+                    if (word == "uc") g.Uc = hasNumber ? (int)Math.Clamp(number, 0, 1000) : 1;
                     else if (word == "u")
                     {
                         if (hasNumber)
                         {
-                            if (!skip) text.Append((char)(ushort)(((number % 65536) + 65536) % 65536));
-                            pending = uc;
+                            Emit((char)(ushort)(((number % 65536) + 65536) % 65536));
+                            pending = g.Uc;
                         }
                     }
-                    else if (Characters.TryGetValue(word, out char ch))
+                    else if (word == "par") { if (g.Destination == Destination.Shown) EndParagraph(); }
+                    else if (Characters.TryGetValue(word, out char ch)) Emit(ch);
+                    else if (Skipped.Contains(word)) g.Destination = Destination.Skip;
+                    else if (word == "colortbl")
                     {
-                        if (skip) continue;
-                        text.Append(ch);
-                        if (word == "par") paragraphEnd = text.Length;
+                        if (g.Destination != Destination.Skip)
+                        {
+                            g.Destination = Destination.ColorTable;
+                            colors.Clear();
+                            colorPart = null;
+                        }
                     }
-                    else if (Skipped.Contains(word)) skip = true;
+                    else if (word == "fldinst")
+                    {
+                        if (g.Destination != Destination.Skip)
+                        {
+                            g.Destination = Destination.FieldInstruction;
+                            g.InstructionRoot = true;
+                        }
+                    }
+                    else if (g.Destination == Destination.ColorTable)
+                    {
+                        int value = (int)Math.Clamp(hasNumber ? number : 0, 0, 255);
+                        var p = colorPart ?? (0, 0, 0);
+                        if (word == "red") colorPart = (value, p.G, p.B);
+                        else if (word == "green") colorPart = (p.R, value, p.B);
+                        else if (word == "blue") colorPart = (p.R, p.G, value);
+                    }
+                    else if (g.Destination == Destination.Shown)
+                    {
+                        switch (word)
+                        {
+                            case "field": g.Field = new Field(); break;
+                            case "fldrslt": g.Link = g.Field; break;
+                            case "b": g.Bold = on; break;
+                            case "i": g.Italic = on; break;
+                            case "ul": g.Underline = on; break;
+                            case "ulnone": g.Underline = false; break;
+                            case "strike": g.Strike = on; break;
+                            case "fs": g.Size = hasNumber ? (int)Math.Clamp(number, 2, 400) : DefaultSize; break;
+                            case "cf": g.Cf = hasNumber ? (int)Math.Clamp(number, 0, int.MaxValue) : 0; break;
+                            case "plain":
+                                g.Bold = g.Italic = g.Underline = g.Strike = false;
+                                g.Size = DefaultSize;
+                                g.Cf = 0;
+                                break;
+                            case "pard": case "ql": case "qj": alignment = RtfAlignment.Left; break;
+                            case "qc": alignment = RtfAlignment.Center; break;
+                            case "qr": alignment = RtfAlignment.Right; break;
+                        }
+                    }
                 }
                 else
                 {
                     i++;
                     if (c == '*') { star = true; continue; }
                     star = false;
-                    char? shown = null;
-                    switch ((char)c)
+                    if (c == '\'')
                     {
-                        case '\'':
-                            if (i + 1 < n && Hex(rtf[i]) >= 0 && Hex(rtf[i + 1]) >= 0)
-                            {
-                                shown = FromCp1252((byte)(Hex(rtf[i]) * 16 + Hex(rtf[i + 1])));
-                                i += 2;
-                            }
-                            break;
-                        case '\\': case '{': case '}': shown = (char)c; break;
-                        case '~': shown = '\u00A0'; break;
-                        case '_': shown = '\u2011'; break;
-                        case '\r': case '\n': shown = '\n'; break; // a backslash at the end of a line is \par
-                    }
-                    if (shown is char s)
-                    {
-                        if (pending > 0) pending--;
-                        else if (!skip)
+                        if (i + 1 < n && Hex(rtf[i]) >= 0 && Hex(rtf[i + 1]) >= 0)
                         {
-                            text.Append(s);
-                            if (c is (byte)'\r' or (byte)'\n') paragraphEnd = text.Length;
+                            Emit(FromCp1252((byte)(Hex(rtf[i]) * 16 + Hex(rtf[i + 1]))));
+                            i += 2;
                         }
+                    }
+                    else if (c is (byte)'\\' or (byte)'{' or (byte)'}') Emit((char)c);
+                    else if (c == '~') Emit('\u00A0');
+                    else if (c == '_') Emit('\u2011');
+                    else if (c is (byte)'\r' or (byte)'\n')
+                    {
+                        // a backslash at the end of a line is \par
+                        if (pending > 0) pending--;
+                        else if (g.Destination == Destination.Shown) EndParagraph();
                     }
                 }
             }
@@ -150,30 +324,66 @@ public static class Rtf
             else if (b >= 0x20)
             {
                 star = false;
-                if (pending > 0) pending--;
-                else if (!skip) text.Append(FromCp1252(b));
+                Emit(FromCp1252(b));
             }
         }
+        if (runs.Count > 0) EndParagraph();
 
-        // \u writes UTF-16 one unit at a time; a half of a pair on its own cannot be shown
-        for (int k = 0; k < text.Length; k++)
-        {
-            char ch = text[k];
-            if (char.IsHighSurrogate(ch) && k + 1 < text.Length && char.IsLowSurrogate(text[k + 1])) k++;
-            else if (char.IsSurrogate(ch)) text[k] = '\uFFFD';
-        }
-        // each \par ends a paragraph, and paragraphs are joined by line feeds, so a \par at the very end adds none;
-        // a \line there is a line break inside the last paragraph, and stays
-        if (text.Length > 0 && text.Length == paragraphEnd) text.Length--;
-        return text.ToString();
+        return new RtfDocument(paragraphs.Select(p => new RtfParagraph(p.Alignment,
+            RepairSurrogates(p.Runs).Select(r => new RtfRun(r.Text, r.Style.Bold, r.Style.Italic, r.Style.Underline, r.Style.Strike,
+                                                            r.Style.Size, r.Style.Color, r.Style.Link)).ToArray())).ToArray());
     }
+
+    /// <summary>\u writes UTF-16 one unit at a time; half of a pair on its own becomes U+FFFD. Pairs may span runs.</summary>
+    private static List<(string Text, Style Style)> RepairSurrogates(List<Run> runs)
+    {
+        var all = runs.SelectMany(r => r.Units).ToArray();
+        var fixedUnits = (char[])all.Clone();
+        for (int k = 0; k < all.Length; k++)
+        {
+            char u = all[k];
+            if (char.IsHighSurrogate(u)) { if (!(k + 1 < all.Length && char.IsLowSurrogate(all[k + 1]))) fixedUnits[k] = '\uFFFD'; }
+            else if (char.IsLowSurrogate(u)) { if (!(k > 0 && char.IsHighSurrogate(all[k - 1]))) fixedUnits[k] = '\uFFFD'; }
+        }
+        // Split back into runs, keeping a pair that spans two runs whole in the first.
+        var output = new List<(string, Style)>();
+        int start = 0, offset = 0;
+        foreach (var run in runs)
+        {
+            offset += run.Units.Count;
+            int end = offset;
+            if (end > start && end < fixedUnits.Length && char.IsHighSurrogate(fixedUnits[end - 1]) && char.IsLowSurrogate(fixedUnits[end])) end++;
+            end = Math.Max(start, end);
+            output.Add((new string(fixedUnits, start, end - start), run.Style));
+            start = end;
+        }
+        return output.Where(r => r.Item1.Length > 0).ToList();
+    }
+
+    private static string? HyperlinkTarget(string instruction)
+    {
+        var match = Hyperlink.Match(instruction);
+        if (!match.Success) return null;
+        var target = match.Value.AsSpan();
+        int k = 0;
+        while (k < target.Length && !char.IsWhiteSpace(target[k])) k++;
+        while (k < target.Length && char.IsWhiteSpace(target[k])) k++;
+        target = target[k..];
+        // Quotes come off only when there are two of them; an unclosed quote stays, so the link is not live.
+        if (target.Length >= 2 && target[0] == '"' && target[^1] == '"') target = target[1..^1];
+        return target.ToString();
+    }
+
+    // ---- writing
+
+    private const string Head = "{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1{\\fonttbl{\\f0\\fswiss Helvetica;}}";
 
     /// <summary>Writes plain text as an RTF README. Empty text gives an empty README.</summary>
     public static byte[] FromPlainText(string text)
     {
         if (string.IsNullOrEmpty(text)) return Array.Empty<byte>();
         var rtf = new StringBuilder(text.Length + 96);
-        rtf.Append("{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1{\\fonttbl{\\f0\\fswiss Helvetica;}}\\pard\\f0\\fs24 ");
+        rtf.Append(Head).Append("\\pard\\f0\\fs24 ");
         foreach (var line in text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n'))
         {
             AppendEscaped(rtf, line);
@@ -183,7 +393,53 @@ public static class Rtf
         return Encoding.ASCII.GetBytes(rtf.ToString());
     }
 
-    /// <summary>One run of text as RTF: the three special characters escaped, everything outside printable ASCII as \uN?.</summary>
+    /// <summary>Paragraphs of styled runs as a README, using only the styling readers show. Nothing to say gives an empty README.</summary>
+    public static byte[] Write(RtfDocument document)
+    {
+        if (!document.Paragraphs.Any(p => p.Runs.Any(r => r.Text.Length > 0))) return Array.Empty<byte>();
+        var colors = new List<RtfColor>();
+        foreach (var p in document.Paragraphs)
+            foreach (var r in p.Runs)
+                if (r.Color is { } c && !colors.Contains(c)) colors.Add(c);
+        var rtf = new StringBuilder(Head);
+        if (colors.Count > 0)
+        {
+            rtf.Append("{\\colortbl ;");
+            foreach (var c in colors) rtf.Append($"\\red{c.Red}\\green{c.Green}\\blue{c.Blue};");
+            rtf.Append('}');
+        }
+        foreach (var p in document.Paragraphs)
+        {
+            rtf.Append("\\pard").Append(p.Alignment switch { RtfAlignment.Center => "\\qc", RtfAlignment.Right => "\\qr", _ => "" }).Append("\\f0\\fs24 ");
+            foreach (var r in p.Runs)
+            {
+                if (r.Text.Length == 0) continue;
+                var words = new StringBuilder();
+                if (r.Bold) words.Append("\\b");
+                if (r.Italic) words.Append("\\i");
+                if (r.Underline) words.Append("\\ul");
+                if (r.Strike) words.Append("\\strike");
+                if (r.Size != DefaultSize && r.Size is >= 2 and <= 400) words.Append("\\fs").Append(r.Size);
+                if (r.Color is { } c) words.Append("\\cf").Append(colors.IndexOf(c) + 1);
+                var inner = new StringBuilder();
+                if (words.Length == 0) AppendEscaped(inner, r.Text);
+                else
+                {
+                    inner.Append('{').Append(words).Append(' ');
+                    AppendEscaped(inner, r.Text);
+                    inner.Append('}');
+                }
+                if (IsSafeLink(r.Link)) rtf.Append("{\\field{\\*\\fldinst HYPERLINK \"").Append(r.Link).Append("\"}{\\fldrslt ").Append(inner).Append("}}");
+                else rtf.Append(inner);
+            }
+            rtf.Append("\\par\n");
+        }
+        rtf.Append('}');
+        return Encoding.ASCII.GetBytes(rtf.ToString());
+    }
+
+    /// <summary>One run of text as RTF: the three special characters escaped, tab and line feed as control words,
+    /// everything outside printable ASCII as \uN?, and other control characters dropped.</summary>
     public static void AppendEscaped(StringBuilder rtf, string text)
     {
         foreach (char c in text)
@@ -193,7 +449,6 @@ public static class Rtf
             else if (c == '\n') rtf.Append("\\line ");
             else if (c >= 0x20 && c < 0x7F) rtf.Append(c);
             else if (c >= 0x7F) rtf.Append("\\u").Append((short)c).Append('?');
-            // other control characters are dropped
         }
     }
 

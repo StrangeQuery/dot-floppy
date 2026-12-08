@@ -46,7 +46,7 @@ cost; a few minutes is normal.
 ```
 cd csharp                                                    # needs the .NET 11 SDK
 dotnet build -c Release
-dotnet run --project tests/Floppynet.Tests -c Release        # 54 checks
+dotnet run --project tests/Floppynet.Tests -c Release        # 57 checks
 tests/e2e.sh                                                 # 51 checks
 cd ..
 

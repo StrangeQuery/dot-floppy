@@ -341,6 +341,54 @@ Check.Run("plain text is written as RTF by the shared vectors, and reads back", 
     Check.Equal(0, Rtf.FromPlainText("").Length, "no text, no README");
 });
 
+Check.Run("styled runs survive writing and reading, in the bytes the other libraries write", () =>
+{
+    var red = new RtfColor(200, 30, 40);
+    var doc = new RtfDocument(new[]
+    {
+        new RtfParagraph(RtfAlignment.Center, new[] { new RtfRun("Title", Bold: true, Size: 36) }),
+        new RtfParagraph(
+            new RtfRun("plain, "), new RtfRun("italic", Italic: true), new RtfRun(" and "),
+            new RtfRun("red struck", Strike: true, Color: red), new RtfRun(" naïve \U0001F4BE "),
+            new RtfRun("a link", Underline: true, Link: "https://floppynet.org")),
+        new RtfParagraph(RtfAlignment.Right, new[] { new RtfRun("end") }),
+    });
+    var rtf = Rtf.Write(doc);
+    Check.Equal("{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1{\\fonttbl{\\f0\\fswiss Helvetica;}}{\\colortbl ;\\red200\\green30\\blue40;}"
+        + "\\pard\\qc\\f0\\fs24 {\\b\\fs36 Title}\\par\n\\pard\\f0\\fs24 plain, {\\i italic} and {\\strike\\cf1 red struck} na\\u239?ve "
+        + "\\u-10179?\\u-9026? {\\field{\\*\\fldinst HYPERLINK \"https://floppynet.org\"}{\\fldrslt {\\ul a link}}}\\par\n"
+        + "\\pard\\qr\\f0\\fs24 end\\par\n}", System.Text.Encoding.Latin1.GetString(rtf), "written");
+    Check.Equal(doc, Rtf.Parse(rtf), "read back");
+    Check.Equal(0, Rtf.Write(new RtfDocument(new[] { new RtfParagraph() })).Length, "nothing to say, no README");
+});
+
+Check.Run("RTF is read into styled runs whose text is the shared vectors' plain text", () =>
+{
+    using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(RtfVectors()));
+    foreach (var v in doc.RootElement.GetProperty("plainText").EnumerateArray())
+    {
+        var rtf = System.Text.Encoding.Latin1.GetBytes(v.GetProperty("rtf").GetString()!);
+        Check.Equal(v.GetProperty("text").GetString()!, Rtf.Parse(rtf).PlainText, v.GetProperty("name").GetString()!);
+    }
+});
+
+Check.Run("only http, https and mailto links are live", () =>
+{
+    foreach (var (url, live) in new[] { ("https://a.example", true), ("http://a", true), ("MAILTO:x@y", true), ("javascript:alert(1)", false),
+                                        ("file:///etc/passwd", false), ("https://a b", false), ("ftp://x", false) })
+    {
+        var rtf = System.Text.Encoding.UTF8.GetBytes($"{{\\rtf1 {{\\field{{\\*\\fldinst HYPERLINK \"{url}\"}}{{\\fldrslt go}}}}\\par}}");
+        var run = Rtf.Parse(rtf).Paragraphs[0].Runs[0];
+        Check.Equal("go", run.Text, url);
+        Check.Equal(live, run.Link is not null, url);
+    }
+    var unclosed = System.Text.Encoding.UTF8.GetBytes("{\\rtf1 {\\field{\\*\\fldinst HYPERLINK \"https://e.com}{\\fldrslt go}}\\par}");
+    Check.True(Rtf.Parse(unclosed).Paragraphs[0].Runs[0].Link is null, "a link with an unclosed quote is not live");
+    // the shape Apple's text system writes
+    var nested = System.Text.Encoding.UTF8.GetBytes("{\\rtf1 {\\field{\\*\\fldinst{HYPERLINK \"https://floppynet.org/\"}}{\\fldrslt here}}\\par}");
+    Check.Equal("https://floppynet.org/", Rtf.Parse(nested).Paragraphs[0].Runs[0].Link, "a nested field instruction is read");
+});
+
 Check.Run("reading RTF never throws, whatever the bytes", () =>
 {
     var random = new Random(1989);
@@ -350,13 +398,13 @@ Check.Run("reading RTF never throws, whatever the bytes", () =>
         var sb = new System.Text.StringBuilder(@"{\rtf1");
         int count = random.Next(0, 40);
         for (int k = 0; k < count; k++) sb.Append(pieces[random.Next(pieces.Length)]);
-        Rtf.ToPlainText(System.Text.Encoding.Latin1.GetBytes(sb.ToString()));
+        Rtf.Parse(System.Text.Encoding.Latin1.GetBytes(sb.ToString()));
     }
     var noise = new byte[4096];
     for (int round = 0; round < 200; round++)
     {
         random.NextBytes(noise);
-        Rtf.ToPlainText(noise);
+        Rtf.Parse(noise);
     }
 });
 
