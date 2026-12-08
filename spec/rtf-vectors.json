@@ -1,0 +1,257 @@
+{
+  "about": "Shared by the C#, Python, JavaScript and Swift implementations. 'rtf' holds bytes, one per character (Latin-1).",
+  "plainText": [
+    {
+      "name": "smallest",
+      "rtf": "{\\rtf1\\ansi hi\\par}",
+      "text": "hi"
+    },
+    {
+      "name": "two paragraphs",
+      "rtf": "{\\rtf1 a\\par b\\par}",
+      "text": "a\nb"
+    },
+    {
+      "name": "an empty last paragraph is kept",
+      "rtf": "{\\rtf1 a\\par\\par}",
+      "text": "a\n"
+    },
+    {
+      "name": "text with no par",
+      "rtf": "{\\rtf1 no par}",
+      "text": "no par"
+    },
+    {
+      "name": "styles and tables do not show",
+      "rtf": "{\\rtf1\\ansi{\\fonttbl{\\f0\\fswiss Helvetica;}}{\\colortbl ;\\red255\\green0\\blue0;}\\pard\\f0\\fs24 x{\\b bold}\\i it\\i0  y\\par}",
+      "text": "xboldit y"
+    },
+    {
+      "name": "escaped characters",
+      "rtf": "{\\rtf1 \\\\ \\{ \\} a\\~b\\_c\\-d\\par}",
+      "text": "\\ { } a b‑cd"
+    },
+    {
+      "name": "hex escapes are Windows-1252",
+      "rtf": "{\\rtf1 caf\\'e9 \\'93q\\'94 \\'80\\par}",
+      "text": "café “q” €"
+    },
+    {
+      "name": "unicode with a stand-in, and a surrogate pair",
+      "rtf": "{\\rtf1\\uc1 \\u8364? \\u-10179?\\u-9026? z\\par}",
+      "text": "€ 💾 z"
+    },
+    {
+      "name": "uc0 means no stand-in",
+      "rtf": "{\\rtf1\\uc0 \\u233 t\\'e9\\par}",
+      "text": "été"
+    },
+    {
+      "name": "uc2 skips two",
+      "rtf": "{\\rtf1\\uc2 \\u233 ee!\\par}",
+      "text": "é!"
+    },
+    {
+      "name": "uc belongs to its group",
+      "rtf": "{\\rtf1{\\uc0 \\u233 }\\u233 ?x\\par}",
+      "text": "ééx"
+    },
+    {
+      "name": "a hex escape can be the stand-in",
+      "rtf": "{\\rtf1\\uc1 \\u233\\'e9x\\par}",
+      "text": "éx"
+    },
+    {
+      "name": "skipped groups",
+      "rtf": "{\\rtf1{\\*\\generator Riched20;}{\\info{\\title Secret}}{\\stylesheet{\\s0 Normal;}}shown\\par}",
+      "text": "shown"
+    },
+    {
+      "name": "bin data is stepped over",
+      "rtf": "{\\rtf1{\\pict\\bin5 }}}}}}after\\par}",
+      "text": "after"
+    },
+    {
+      "name": "line and tab",
+      "rtf": "{\\rtf1 a\\line b\\tab c\\par}",
+      "text": "a\nb\tc"
+    },
+    {
+      "name": "line breaks in the file mean nothing",
+      "rtf": "{\\rtf1 a\r\nb\\par\r\n}",
+      "text": "ab"
+    },
+    {
+      "name": "a link shows its text",
+      "rtf": "{\\rtf1 see {\\field{\\*\\fldinst HYPERLINK \"https://floppynet.org\"}{\\fldrslt the site}} now\\par}",
+      "text": "see the site now"
+    },
+    {
+      "name": "list markers show as written",
+      "rtf": "{\\rtf1{\\pntext\\'95\\tab}one\\par{\\*\\pn\\pnlvlblt{\\pntxtb\\'95}}{\\pntext\\'95\\tab}two\\par}",
+      "text": "•\tone\n•\ttwo"
+    },
+    {
+      "name": "named characters",
+      "rtf": "{\\rtf1 \\ldblquote hi\\rdblquote\\emdash\\endash\\bullet\\lquote\\rquote\\par}",
+      "text": "“hi”—–•‘’"
+    },
+    {
+      "name": "cut off mid group",
+      "rtf": "{\\rtf1 cut {\\b off",
+      "text": "cut off"
+    },
+    {
+      "name": "too many closing braces",
+      "rtf": "{\\rtf1 a}} b\\par}",
+      "text": "a b"
+    },
+    {
+      "name": "half a surrogate pair",
+      "rtf": "{\\rtf1 x\\u-10179?y\\par}",
+      "text": "x�y"
+    },
+    {
+      "name": "backslash at a line end is a paragraph",
+      "rtf": "{\\rtf1 a\\\nb\\par}",
+      "text": "a\nb"
+    },
+    {
+      "name": "unknown control words are ignored",
+      "rtf": "{\\rtf1\\foo123\\bar-7 ok\\par}",
+      "text": "ok"
+    },
+    {
+      "name": "unknown starred groups are skipped",
+      "rtf": "{\\rtf1{\\*\\unknowndest hidden}{\\*\\fldinst x}vis\\par}",
+      "text": "vis"
+    },
+    {
+      "name": "ends on a backslash",
+      "rtf": "{\\rtf1 end\\",
+      "text": "end"
+    },
+    {
+      "name": "raw high bytes are Windows-1252",
+      "rtf": "{\\rtf1 café \\par}",
+      "text": "café “"
+    },
+    {
+      "name": "a paragraph inside a skipped group",
+      "rtf": "{\\rtf1{\\header h\\par}b\\par}",
+      "text": "b"
+    },
+    {
+      "name": "empty body",
+      "rtf": "",
+      "text": ""
+    },
+    {
+      "name": "a line break at the very end stays",
+      "rtf": "{\\rtf1 a\\line}",
+      "text": "a\n"
+    },
+    {
+      "name": "a paragraph mark at the very end adds no empty paragraph",
+      "rtf": "{\\rtf1 a\\par}",
+      "text": "a"
+    },
+    {
+      "name": "a line break alone",
+      "rtf": "{\\rtf1 \\line}",
+      "text": "\n"
+    },
+    {
+      "name": "a skipped group's word in the middle of a group hides the rest of it",
+      "rtf": "{\\rtf1{\\f0 text\\fonttbl x}y}",
+      "text": "texty"
+    },
+    {
+      "name": "an unknown control symbol is not a stand-in",
+      "rtf": "{\\rtf1\\uc1 \\u233\\|x}",
+      "text": "é"
+    },
+    {
+      "name": "\\* is not a stand-in",
+      "rtf": "{\\rtf1\\uc1 \\u233\\*\\foo x}",
+      "text": "é"
+    },
+    {
+      "name": "\\bin and its bytes are not a stand-in",
+      "rtf": "{\\rtf1\\uc1 \\u233\\bin2 xxyz}",
+      "text": "éz"
+    },
+    {
+      "name": "\\u past 65535 wraps round",
+      "rtf": "{\\rtf1\\uc0 \\u70000}",
+      "text": "ᅰ"
+    },
+    {
+      "name": "a broken \\' shows nothing and is not a stand-in",
+      "rtf": "{\\rtf1\\uc1 \\u233\\'zzq}",
+      "text": "ézq"
+    },
+    {
+      "name": "\\page and other unlisted words are ignored",
+      "rtf": "{\\rtf1 a\\page b}",
+      "text": "ab"
+    },
+    {
+      "name": "text between \\* and a word cancels the \\*",
+      "rtf": "{\\rtf1 {\\*a\\foo b}c}",
+      "text": "abc"
+    },
+    {
+      "name": "a brace between \\* and a word cancels the \\*",
+      "rtf": "{\\rtf1 {\\*{\\x y}z\\foo w}v}",
+      "text": "yzwv"
+    },
+    {
+      "name": "a skipped group's word passed over as a stand-in skips nothing",
+      "rtf": "{\\rtf1\\uc1 \\u233\\fonttbl x}",
+      "text": "éx"
+    },
+    {
+      "name": "\\- is not a stand-in",
+      "rtf": "{\\rtf1\\uc1 \\u233\\-x}",
+      "text": "é"
+    },
+    {
+      "name": "a ten-digit \\u wraps round",
+      "rtf": "{\\rtf1\\uc0 \\u9999999999}",
+      "text": ""
+    },
+    {
+      "name": "a surrogate pair split by hidden text still pairs",
+      "rtf": "{\\rtf1\\uc0 \\u-10179{\\*\\x hidden}\\u-8704}",
+      "text": "😀"
+    },
+    {
+      "name": "a surrogate pair split by shown text does not",
+      "rtf": "{\\rtf1\\uc0 \\u-10179 a\\u-8704}",
+      "text": "�a�"
+    }
+  ],
+  "fromText": [
+    {
+      "name": "plain",
+      "text": "hi",
+      "rtf": "{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1{\\fonttbl{\\f0\\fswiss Helvetica;}}\\pard\\f0\\fs24 hi\\par\n}"
+    },
+    {
+      "name": "lines, braces, tab, non-ASCII",
+      "text": "héllo\n{x}\\\t💾",
+      "rtf": "{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1{\\fonttbl{\\f0\\fswiss Helvetica;}}\\pard\\f0\\fs24 h\\u233?llo\\par\n\\{x\\}\\\\\\tab \\u-10179?\\u-9026?\\par\n}"
+    },
+    {
+      "name": "a trailing line feed is a second, empty paragraph",
+      "text": "a\n",
+      "rtf": "{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1{\\fonttbl{\\f0\\fswiss Helvetica;}}\\pard\\f0\\fs24 a\\par\n\\par\n}"
+    },
+    {
+      "name": "carriage returns",
+      "text": "a\r\nb\rc",
+      "rtf": "{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1{\\fonttbl{\\f0\\fswiss Helvetica;}}\\pard\\f0\\fs24 a\\par\nb\\par\nc\\par\n}"
+    }
+  ]
+}

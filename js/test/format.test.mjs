@@ -1,0 +1,615 @@
+// Checks for the JavaScript implementation: its own rules, then agreement with the C# command line and the
+// independent Python reader.
+//
+//   dotnet build -c Release, in csharp/       (for the cross-implementation part)
+//   npm test
+//
+// Without the built CLI the cross-implementation part is skipped and says so.
+
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import * as D from '../src/floppynet.js';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const dll = process.env.FLOPPY_DLL ?? path.join(root, 'csharp/src/Floppynet.Cli/bin/Release/net11.0/floppy.dll');
+
+let passed = 0;
+const failures = [];
+const section = (name) => console.log(`\n${name}`);
+async function check(name, body) {
+  try {
+    await body();
+    passed++;
+    console.log(`  ok    ${name}`);
+  } catch (e) {
+    failures.push(name);
+    console.log(`  FAIL  ${name}\n        ${e.stack?.split('\n').slice(0, 3).join('\n        ') ?? e}`);
+  }
+}
+const assert = (condition, what) => { if (!condition) throw new Error(`expected: ${what}`); };
+const same = (a, b, what = 'bytes') => assert(D.equal(a, b), `${what} to match`);
+async function throws(code, body) {
+  try {
+    await body();
+  } catch (e) {
+    if (!(e instanceof D.FloppynetError)) throw new Error(`leaked ${e.constructor.name}: ${e.message}`);
+    if (code && e.code !== code) throw new Error(`expected ${code}, got ${e.code}: ${e.message}`);
+    return e;
+  }
+  throw new Error(`expected ${code ?? 'a rejection'}, but nothing was thrown`);
+}
+
+const cheap = { memoryKiB: 64, iterations: 1, difficultyBits: 2 };
+const opts = { stamp: cheap };
+const utf8 = (s) => new TextEncoder().encode(s);
+const solid = (r, g, b) => { const p = new Uint8Array(D.Format.labelPixelBytes); for (let i = 0; i < p.length; i += 3) { p[i] = r; p[i + 1] = g; p[i + 2] = b; } return p; };
+const fromHex = (h) => Uint8Array.from(h.match(/../g), (x) => parseInt(x, 16));
+
+const alice = D.KeyPair.generate(), bob = D.KeyPair.generate(), carol = D.KeyPair.generate(), mallory = D.KeyPair.generate();
+
+async function firstTrip(sealed = true) {
+  const disk = D.Disk.mint(alice, solid(200, 30, 30), 1_796_000_000);
+  disk.volume.put('hello.txt', utf8('hello'), 1_796_000_000);
+  disk.volume.setBodyText('Bob,\nthe file is attached.');
+  const { file } = await disk.send(alice, bob.publicKey, { stamp: cheap, sealed, now: 1_796_000_060 });
+  return { disk, file };
+}
+
+// ================================================================================
+section('Keys');
+
+await check('Ed25519 matches RFC 8032 test vector 1', () => {
+  const key = new D.KeyPair(fromHex('9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60'));
+  same(key.publicKey, fromHex('d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a'), 'public key');
+  same(key.sign(new Uint8Array(0)), fromHex('e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b'), 'signature');
+});
+
+await check('key text round-trips, tolerates case, and catches typos', async () => {
+  const str = alice.toString();
+  assert(str.startsWith('floppy:') && str.length === 62, 'a 62-character public key');
+  same(D.parsePublicKey(`  ${str.toUpperCase().replace('FLOPPY:', 'floppy:')}\n`), alice.publicKey);
+  const typo = str.slice(0, 20) + (str[20] === 'a' ? 'b' : 'a') + str.slice(21);
+  await throws('BadKey', () => D.parsePublicKey(typo));
+  await throws('BadKey', () => D.parsePublicKey(alice.toSecretString()));
+  same(D.KeyPair.fromSecretString(alice.toSecretString()).publicKey, alice.publicKey);
+  assert(alice.toSecretString().length === 69, 'a 69-character secret key');
+});
+
+await check('the bad keys in the test vectors are refused', async () => {
+  const shared = JSON.parse(fs.readFileSync(path.join(root, 'spec/vectors/vectors.json'), 'utf8'));
+  for (const bad of shared.badKeys) await throws('BadKey', () => D.parsePublicKey(bad.text));
+});
+
+await check('degenerate public keys are refused', () => {
+  const identity = new Uint8Array(32); identity[0] = 1;
+  assert(!D.isValidPublicKey(identity), 'identity point rejected');
+  assert(!D.isValidPublicKey(new Uint8Array(32)), 'zero rejected');
+  assert(!D.isValidPublicKey(new Uint8Array(31)), 'short key rejected');
+  assert(D.isValidPublicKey(alice.publicKey), 'a real key accepted');
+});
+
+// ================================================================================
+section('Contents');
+
+const rtfBytes = (s) => Uint8Array.from(s, (ch) => ch.charCodeAt(0));
+const vectors = JSON.parse(fs.readFileSync(path.join(root, 'spec/rtf-vectors.json'), 'utf8'));
+
+await check('exactly 1,474,560 bytes fit; one more does not; the message shares the limit', async () => {
+  const v = new D.Volume();
+  v.put('full.bin', new Uint8Array(1_474_560));
+  assert(v.freeBytes === 0, 'no bytes free');
+  await throws('DiskFull', () => v.put('one-more.bin', new Uint8Array(1)));
+  await throws('DiskFull', () => v.setBodyText('x'));
+  v.put('full.bin', new Uint8Array(1_474_559));
+  v.put('one-more.bin', new Uint8Array(1));
+  assert(v.freeBytes === 0, 'full again');
+
+  const w = new D.Volume();
+  const body = rtfBytes('{\\rtf1 ' + 'm'.repeat(1000) + '}');
+  w.setBody(body);
+  w.put('rest.bin', new Uint8Array(1_474_560 - body.length));
+  assert(w.freeBytes === 0 && w.usedBytes === 1_474_560, 'body plus data fill it');
+  await throws('DiskFull', () => w.setBody(rtfBytes('{\\rtf1 ' + 'm'.repeat(1001) + '}')));
+  w.setBody(rtfBytes('{\\rtf1 ' + 'm'.repeat(999) + '}'));
+  assert(w.freeBytes === 1, 'replacing frees the old body first');
+});
+
+await check('the message is set, replaced and cleared', async () => {
+  const v = new D.Volume();
+  assert(v.isEmpty && D.equal(v.serialize(), new Uint8Array(6)), 'an empty disk is six zero bytes');
+  same(v.hash(), D.EMPTY_VOLUME_HASH, 'empty hash');
+  v.setBodyText('hello');
+  assert(v.bodyText === 'hello' && D.isRtf(v.body) && v.usedBytes === v.body.length, 'stored as RTF and counted');
+  await throws('BadBody', () => v.setBody(utf8('just some words')));
+  v.put('a.txt', utf8('12345'));
+  v.setBody(new Uint8Array(0));
+  assert(v.usedBytes === 5 && v.bodyText === '', 'cleared');
+  v.setBodyText('again');
+  v.clear();
+  assert(v.isEmpty, 'erasing takes the message too');
+});
+
+await check('224 attachments and 255-byte names are the limits, and names are free', async () => {
+  const v = new D.Volume();
+  for (let i = 0; i < 224; i++) v.put(String(i).padStart(3, '0') + 'n'.repeat(252), new Uint8Array(i === 0 ? 1_474_560 - 223 * 6582 : 6582));
+  assert(v.usedBytes === 1_474_560, 'full disk');
+  await throws('TooManyFiles', () => v.put('x', new Uint8Array(0)));
+  assert(v.serialize().length === 1_534_598, 'the largest a volume can be');
+  const w = new D.Volume();
+  await throws('BadName', () => w.put('b'.repeat(256), utf8('x')));
+  w.put('é'.repeat(127), utf8('x'));
+  await throws('BadName', () => w.put('é'.repeat(128), utf8('x')));
+});
+
+await check('there are no folders: a slash in a name is refused, and so are unsafe names', async () => {
+  const v = new D.Volume();
+  const loneSurrogate = 'lone' + String.fromCharCode(0xd800) + 'surrogate';
+  for (const bad of ['', 'docs/notes.txt', '/etc/passwd', '../up.txt', 'a\\b', 'folder/', '.', '..', 'tab\there', 'nul\0', '/', 'del' + String.fromCharCode(0x7f), loneSurrogate])
+    await throws('BadName', () => v.put(bad, utf8('x')));
+  assert(v.entries.length === 0, 'nothing got on');
+  for (const fine of ['...', '.hidden', 'a..b', 'notes (final).txt', 'archive.zip']) v.put(fine, utf8('x'));
+  assert(v.entries.length === 5, 'ordinary names are fine');
+});
+
+await check('serialization is canonical and in UTF-8 byte order', () => {
+  const replacement = String.fromCharCode(0xfffd) + '.txt', floppyDisk = String.fromCodePoint(0x1f4be) + '.txt';
+  const names = ['b.txt', 'a.txt', 'Z.txt', 'é.txt', floppyDisk, replacement];
+  const one = new D.Volume(), two = new D.Volume();
+  one.setBodyText('same message');
+  for (const n of names) one.put(n, utf8(n), 5);
+  for (const n of [...names].reverse()) two.put(n, utf8(n), 5);
+  two.setBodyText('same message');
+  same(one.serialize(), two.serialize());
+  const order = one.entries.map((e) => e.name);
+  assert(order.indexOf(replacement) < order.indexOf(floppyDisk), 'UTF-8 order, not UTF-16 order');
+  const back = D.Volume.read(one.serialize()).volume;
+  same(back.serialize(), one.serialize(), 'round trip');
+  assert(back.bodyText === 'same message', 'the message comes back');
+});
+
+await check('a reader rejects volumes a writer could never produce', async () => {
+  const u32 = (n) => Uint8Array.of(n & 255, (n >> 8) & 255, (n >> 16) & 255, (n >>> 24) & 255);
+  const entry = (name, length, data = new Uint8Array(length)) => D.concat(Uint8Array.of(name.length), utf8(name), new Uint8Array(8), u32(length), data);
+  const vol = (body, count, ...entries) => D.concat(u32(body.length), body, Uint8Array.of(count & 255, count >> 8), ...entries);
+  const none = new Uint8Array(0);
+  const read = (bytes) => { const { volume, end } = D.Volume.read(bytes); if (end !== bytes.length) throw new D.FloppynetError('Malformed', 'extra'); return volume; };
+  read(vol(none, 2, entry('a', 1), entry('b', 1)));
+  for (const [what, bytes] of [
+    ['out of order', vol(none, 2, entry('b', 1), entry('a', 1))],
+    ['duplicate', vol(none, 2, entry('a', 1), entry('a', 1))],
+    ['a folder', vol(none, 1, entry('a/b', 1))],
+    ['not a name', vol(none, 1, entry('..', 1))],
+    ['too many', vol(none, 225)],
+    ['count lies', vol(none, 2, entry('a', 1))],
+    ['trailing byte', D.concat(vol(none, 1, entry('a', 1)), Uint8Array.of(0))],
+    ['data cut short', vol(none, 1, entry('a', 5, new Uint8Array(2)))],
+    ['body is not RTF', vol(utf8('not rtf'), 0)],
+    ['body cut short', Uint8Array.of(9, 0, 0, 0, 0x7b, 0x5c, 0x72)],
+    ['body longer than a disk', Uint8Array.of(0x01, 0x80, 0x16, 0x00)],
+    ['no count', new Uint8Array(5)],
+    ['over the cap', vol(rtfBytes('{\\rtf1 x}'), 1, D.concat(Uint8Array.of(1, 0x61), new Uint8Array(8), u32(1_474_560 - 8)))],
+  ]) {
+    try { read(bytes); } catch (e) { if (e instanceof D.FloppynetError && e.code === 'Malformed') continue; throw new Error(`${what}: ${e.message}`); }
+    throw new Error(`${what}: was accepted`);
+  }
+});
+
+await check('RTF is read as plain text by the shared vectors', () => {
+  assert(vectors.plainText.length === 46, '46 vectors');
+  for (const v of vectors.plainText) {
+    const got = D.rtfToText(rtfBytes(v.rtf));
+    assert(got === v.text, `${v.name}: ${JSON.stringify(got)} to be ${JSON.stringify(v.text)}`);
+  }
+});
+
+await check('plain text is written as RTF by the shared vectors, and reads back', () => {
+  for (const v of vectors.fromText) {
+    const rtf = D.textToRtf(v.text);
+    assert(String.fromCharCode(...rtf) === v.rtf, `${v.name}: same bytes as C# writes`);
+    assert(D.rtfToText(rtf) === v.text.replace(/\r\n/g, '\n').replace(/\r/g, '\n'), `${v.name}: reads back`);
+  }
+  assert(D.textToRtf('').length === 0, 'no text, no body');
+});
+
+await check('styles, colours, alignment and links survive writing and reading', () => {
+  const plain = { b: false, i: false, u: false, s: false, size: 24, colour: null, link: null };
+  const doc = { paragraphs: [
+    { align: 'center', runs: [{ ...plain, text: 'Title', b: true, size: 36 }] },
+    { align: 'left', runs: [{ ...plain, text: 'plain ' }, { ...plain, text: 'red italic', i: true, colour: '#c0392b' }, { ...plain, text: ' and ' },
+      { ...plain, text: 'under struck', u: true, s: true, colour: '#1f4fd1' }] },
+    { align: 'left', runs: [] },
+    { align: 'right', runs: [{ ...plain, text: 'see ' }, { ...plain, text: 'the site', u: true, link: 'https://floppynet.org/a?b=1&c=2' },
+      { ...plain, text: ' \\ {x} \t caf' + String.fromCharCode(0xe9) + ' ' + String.fromCodePoint(0x1f4be) + '\nsecond line' }] },
+  ] };
+  const rtf = D.docToRtf(doc);
+  assert(D.isRtf(rtf) && rtf.every((b) => b < 0x7f && (b >= 0x20 || b === 0x0a)), 'RTF, and only printable ASCII');
+  const back = D.parseRtf(rtf);
+  const shape = (d) => JSON.stringify(d.paragraphs.map((p) => [p.align, p.runs.map((r) => [r.text, r.b, r.i, r.u, r.s, r.size, r.colour, r.link])]));
+  assert(shape(back) === shape(doc), `same document back: ${shape(back)}`);
+  assert(D.rtfToText(rtf) === D.docToText(doc), 'and the same plain text');
+  assert(D.docToRtf({ paragraphs: [{ align: 'left', runs: [] }] }).length === 0, 'nothing to say is no body');
+});
+
+await check('what a rich text box writes is read, and what must not be shown is not', () => {
+  const sample = '{\\rtf1\\ansi\\ansicpg1252\\deff0\\nouicompat\\deflang1033{\\fonttbl{\\f0\\fnil\\fcharset0 Segoe UI;}{\\f1\\fnil Consolas;}}\r\n'
+    + '{\\colortbl ;\\red192\\green57\\blue43;\\red0\\green0\\blue255;}\r\n{\\*\\generator Riched20 10.0.22621}\\viewkind4\\uc1 \r\n'
+    + '\\pard\\sa200\\sl276\\slmult1\\qc\\b\\f0\\fs36\\lang9 Hello\\b0\\fs22\\par\r\n'
+    + '\\pard\\cf1\\i warning\\cf0\\i0  then {\\field{\\*\\fldinst{HYPERLINK "https://floppynet.org"}}{\\fldrslt{\\ul\\cf2 a link}}} and '
+    + '{\\field{\\*\\fldinst{HYPERLINK "javascript:alert(1)"}}{\\fldrslt{bad link}}}\\par\r\n'
+    + '{\\pict\\wmetafile8\\picw100 010009000003}{\\object\\objemb{\\*\\objdata 0105}}after\\par\r\n}\r\n';
+  const doc = D.parseRtf(rtfBytes(sample));
+  assert(D.docToText(doc) === 'Hello\nwarning then a link and bad link\nafter', `text: ${JSON.stringify(D.docToText(doc))}`);
+  const [title, second] = doc.paragraphs;
+  assert(title.align === 'center' && title.runs[0].b && title.runs[0].size === 36, 'centred bold 18pt title');
+  assert(second.align === 'left' && second.runs[0].i && second.runs[0].colour === '#c0392b', 'red italic');
+  const link = second.runs.find((r) => r.text === 'a link');
+  assert(link.link === 'https://floppynet.org' && link.u && link.colour === '#0000ff', 'a live link with its own colour');
+  assert(second.runs.find((r) => r.text.includes('bad link')).link === null, 'a javascript: address is shown as plain text');
+  assert(!D.isSafeLink('file:///etc/passwd') && !D.isSafeLink('data:text/html,x') && D.isSafeLink('mailto:a@b.c'), 'only http, https and mailto are live');
+});
+
+await check('reading RTF never throws, whatever the bytes', () => {
+  let seed = 1989;
+  const next = (n) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };
+  const pieces = ['{', '}', '\\', '\\u', '\\uc', "\\'", '\\*', '\\bin', '\\par', '-', '9', '99999999999', ' ', 'a', '\\fonttbl', '\\colortbl', ';', '\\red', '\\field', '\\fldinst', '\\fldrslt', 'HYPERLINK "', '\n', String.fromCharCode(0xe9)];
+  for (let round = 0; round < 3000; round++) {
+    let s = '{\\rtf1';
+    for (let k = next(40); k > 0; k--) s += pieces[next(pieces.length)];
+    D.parseRtf(rtfBytes(s));
+  }
+  for (let round = 0; round < 200; round++) D.parseRtf(Uint8Array.from({ length: 4096 }, () => next(256)));
+});
+
+section('Stamps');
+
+await check('WebAssembly and plain JavaScript Argon2id agree', async () => {
+  const body = new Uint8Array(176).map((_, i) => (i * 7) & 0xff);
+  D.forceJavaScriptStamps(false);
+  const viaWasm = await D.stampHash(body, { memoryKiB: 256, iterations: 1, difficultyBits: 0 });
+  assert(D.stampEngine() === 'webassembly', 'WebAssembly engine in use');
+  D.forceJavaScriptStamps(true);
+  const viaJs = await D.stampHash(body, { memoryKiB: 256, iterations: 1, difficultyBits: 0 });
+  assert(D.stampEngine() === 'javascript', 'JavaScript engine in use');
+  D.forceJavaScriptStamps(false);
+  same(viaWasm, viaJs, 'the two engines');
+});
+
+await check('the miner carries past one byte of nonce instead of circling 256 values', async () => {
+  // 14 bits needs about 16,000 tries: far more than one byte of nonce can supply.
+  const hard = { memoryKiB: 8, iterations: 1, difficultyBits: 14 };
+  const body = new Uint8Array(176).fill(7);
+  const tries = await D.mineStamp(body, hard);
+  assert(await D.checkStamp(body, hard), 'mined stamp valid');
+  assert(tries > 256, `needed more than 256 tries (took ${tries})`);
+});
+
+await check('a mined stamp checks out and is bound to the hop', async () => {
+  const hard = { memoryKiB: 64, iterations: 1, difficultyBits: 9 };
+  const body = new Uint8Array(176).map(() => Math.floor(Math.random() * 256));
+  let reported = 0;
+  const tries = await D.mineStamp(body, hard, (n) => { reported = n; });
+  assert(await D.checkStamp(body, hard), 'mined stamp valid');
+  assert(tries === reported && tries >= 1, 'tries reported');
+  let stillValid = 0;
+  for (let i = 1; i <= 40; i++) { const other = body.slice(); other[3] ^= i; if (await D.checkStamp(other, hard)) stillValid++; }
+  assert(stillValid <= 2, 'changing the hop invalidates the stamp');
+});
+
+// ================================================================================
+section("A disk's life");
+
+await check('alice to bob to carol and back', async () => {
+  const { file } = await firstTrip();
+  const atBob = await D.Disk.receive(file, bob, opts);
+  same(atBob.holder, bob.publicKey, 'holder');
+  same(atBob.volume.find('hello.txt').data, utf8('hello'));
+  assert(atBob.volume.bodyText === 'Bob,\nthe file is attached.', 'the message arrives');
+  atBob.volume.put('goodbye.txt', utf8('goodbye'));
+  const toCarol = (await atBob.send(bob, carol.publicKey, { stamp: cheap, sealed: false })).file;
+  const atCarol = await D.Disk.receive(toCarol, carol, opts);
+  assert(atCarol.labelSetByCustodyIndex === 0, "label still the maker's");
+  atCarol.setLabel(carol, solid(30, 30, 200));
+  atCarol.volume.clear();
+  const home = await D.Disk.receive((await atCarol.send(carol, alice.publicKey, { stamp: cheap })).file, alice, opts);
+  await home.verify(opts);
+  const custody = home.custody();
+  assert(custody.length === 4 && D.equal(custody[3].holder, alice.publicKey), 'four holders, alice last');
+  assert(custody[1].senderChangedContents === true && custody[2].senderChangedLabel === false, 'bob added a file and left the label');
+  assert(custody[3].senderChangedContents === true && custody[3].senderChangedLabel === true, 'carol erased and relabelled');
+  assert(home.labelSetByCustodyIndex === 2 && home.volume.isEmpty, "label is carol's, disk is empty");
+});
+
+await check('saving and loading at rest changes nothing', async () => {
+  const { file } = await firstTrip();
+  const atBob = await D.Disk.receive(file, bob, opts);
+  const saved = D.saveAtRest(atBob);
+  const loaded = await D.loadAtRest(saved, opts);
+  same(loaded.serializeState(), atBob.serializeState(), 'state');
+  same(D.saveAtRest(loaded), saved, 'file');
+  await throws('WrongState', () => D.loadAtRest(file, opts));
+  await throws('WrongState', () => D.Disk.receive(saved, bob, opts));
+});
+
+await check('only the holder can send or relabel; only the recipient can open', async () => {
+  const { file } = await firstTrip();
+  const atBob = await D.Disk.receive(file, bob, opts);
+  const asAlice = await D.loadAtRest(D.saveAtRest(atBob), opts);
+  await throws('NotHolder', () => asAlice.send(alice, carol.publicKey, { stamp: cheap }));
+  await throws('NotHolder', () => asAlice.setLabel(alice, solid(0, 0, 0)));
+  await throws('NotRecipient', () => D.Disk.receive(file, carol, opts));
+  const envelope = D.Envelope.parse(file);
+  await throws('CannotOpen', () => envelope.openCarried(carol, 100));
+  await throws('CannotOpen', () => envelope.openCarried(alice, 100));
+  await throws('CannotOpen', () => D.Disk.readOpenTransit(file, opts));
+  const outside = await envelope.checkOutside(cheap);
+  assert(outside.signatureValid && outside.stampValid && D.equal(envelope.hop.to, bob.publicKey), 'a carrier can check the outside');
+  assert(Buffer.from(file).indexOf('hello.txt') < 0, 'no file name visible in a sealed disk');
+});
+
+await check('an unstamped disk is refused', async () => {
+  const strict = { memoryKiB: 64, iterations: 1, difficultyBits: 12 };
+  let file;
+  do {
+    file = (await D.Disk.mint(alice).send(alice, bob.publicKey, { stamp: { ...cheap, difficultyBits: 0 } })).file;
+  } while (await D.Envelope.parse(file).hop.verifyStamp(strict));
+  await throws('BadStamp', () => D.Disk.receive(file, bob, { stamp: strict }));
+  await D.Disk.receive(file, bob, { stamp: strict, stamps: 'none' });
+});
+
+// ================================================================================
+section('Tampering');
+
+await check('every sampled single-byte change to a sealed file is rejected', async () => {
+  const { file } = await firstTrip();
+  let tested = 0;
+  for (let i = 0; i < file.length; i += i < 300 ? 1 : 11) {
+    const copy = file.slice(); copy[i] ^= 1;
+    await throws(null, () => D.Disk.receive(copy, bob, opts));
+    tested++;
+  }
+  assert(tested > 300, 'covered header, hop and payload');
+});
+
+await check('a change to an open file is rejected, or changes nothing', async () => {
+  const { file } = await firstTrip(false);
+  const original = (await D.Disk.receive(file, bob, opts)).serializeState();
+  let rejected = 0, harmless = 0;
+  for (let i = 0; i < file.length; i += 2) {
+    const copy = file.slice(); copy[i] ^= 0x10;
+    try {
+      same((await D.Disk.receive(copy, bob, opts)).serializeState(), original, `byte ${i} accepted with different contents`);
+      harmless++;
+    } catch (e) {
+      if (!(e instanceof D.FloppynetError)) throw e;
+      rejected++;
+    }
+  }
+  assert(rejected > 0, 'changes are caught');
+  console.log(`        (${rejected} rejected, ${harmless} decoded to the identical disk)`);
+});
+
+await check('truncated and garbage files are rejected cleanly', async () => {
+  const { file } = await firstTrip(false);
+  for (let n = 0; n < file.length; n += n < 300 ? 1 : 17) await throws(null, () => D.Disk.receive(file.slice(0, n), bob, opts));
+  await throws(null, () => D.Disk.receive(D.concat(file, Uint8Array.of(0)), bob, opts));
+  let seed = 99;
+  const rand = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+  for (let i = 0; i < 200; i++) {
+    const junk = new Uint8Array(Math.floor(rand() * 600)).map(() => Math.floor(rand() * 256));
+    if (i % 2 === 0 && junk.length >= 16) {
+      junk.set(D.Format.magic); junk[8] = 1; junk[9] = i % 4; junk[10] = junk[11] = 0;
+      new DataView(junk.buffer).setUint32(12, Math.max(0, junk.length - 16 - ((i % 4) & 1 ? 240 : 0)), true);
+    }
+    await throws(null, () => D.Disk.receive(junk, bob, opts));
+    await throws(null, () => D.loadAtRest(junk, opts));
+  }
+});
+
+// ================================================================================
+section('Labels, chains and forks');
+
+await check('labels: wrong size, a stranger, a wrong moment, and an old one put back', async () => {
+  const fresh = D.Disk.mint(alice);
+  await throws('BadLabel', () => fresh.setLabel(alice, new Uint8Array(100)));
+  const { file } = await firstTrip();
+  const atBob = await D.Disk.receive(file, bob, opts);
+  const alicesLabel = atBob.label.record.slice();
+  const labelAt = D.Format.genesisSize + 4 + D.Format.hopSize;
+
+  // signed by someone who never held the disk
+  const labelMessage = (pixels, setAt) => D.concat(utf8('floppynet/label/v1\0'), atBob.id, setAt, D.sha256(pixels));
+  const forge = (key, setAt) => {
+    const pixels = solid(0, 0, 0);
+    const state = atBob.serializeState();
+    state.set(D.concat(pixels, key.publicKey, setAt, key.sign(labelMessage(pixels, setAt))), labelAt);
+    return D.Disk.parseState(state);
+  };
+  await throws('NotHolder', () => atBob.setLabel(mallory, solid(0, 0, 0)));
+  await throws('BadLabel', () => forge(mallory, atBob.tip).verify(opts));
+  await throws('BadLabel', () => forge(alice, atBob.tip).verify(opts));            // a real past holder, the wrong moment
+  await throws('BadLabel', () => forge(bob, new Uint8Array(32)).verify(opts));     // a moment outside this history
+  await forge(bob, atBob.tip).verify(opts);                                        // the holder, now: fine
+
+  atBob.setLabel(bob, solid(0, 200, 0));
+  const atCarol = await D.Disk.receive((await atBob.send(bob, carol.publicKey, { stamp: cheap })).file, carol, opts);
+  const state = atCarol.serializeState();
+  state.set(alicesLabel, D.Format.genesisSize + 4 + 2 * D.Format.hopSize);
+  const e = await throws('BadLabel', () => D.Disk.parseState(state).verify(opts));
+  assert(e.message.includes('hop 2'), 'names the hop that carried a different label');
+
+  const other = D.Disk.mint(alice, solid(9, 9, 9));
+  const transplanted = D.Disk.mint(alice).serializeState();
+  transplanted.set(other.label.record, D.Format.genesisSize + 4);
+  await throws(null, () => D.Disk.parseState(transplanted).verify(opts));
+});
+
+await check('the incoming hop counts against the hop ceiling', async () => {
+  const { file } = await firstTrip();
+  const atBob = await D.Disk.receive(file, bob, opts);
+  const toCarol = (await atBob.send(bob, carol.publicKey, { stamp: cheap })).file;
+  // One earlier hop is carried inside and the envelope adds a second.
+  await throws('Malformed', () => D.Disk.receive(toCarol, carol, { ...opts, maxHops: 1 }));
+  const atCarol = await D.Disk.receive(toCarol, carol, { ...opts, maxHops: 2 });
+  await D.Disk.parseState(atCarol.serializeState(), 2).verify({ ...opts, maxHops: 2 });
+});
+
+await check('hops that do not link break the chain', async () => {
+  const { file } = await firstTrip();
+  const atBob = await D.Disk.receive(file, bob, opts);
+  const atCarol = await D.Disk.receive((await atBob.send(bob, carol.publicKey, { stamp: cheap })).file, carol, opts);
+  const state = atCarol.serializeState();
+  const hops = D.Format.genesisSize + 4;
+  const swapped = state.slice();
+  swapped.set(state.subarray(hops, hops + 240), hops + 240);
+  swapped.set(state.subarray(hops + 240, hops + 480), hops);
+  await throws('BrokenChain', () => D.Disk.parseState(swapped).verify(opts));
+  const regenesis = state.slice();
+  regenesis.set(D.Disk.mint(alice).genesis, 0);
+  await throws('BrokenChain', () => D.Disk.parseState(regenesis).verify(opts));
+  await throws('Malformed', () => D.Disk.parseState(state, 1));
+});
+
+await check('a double hand-off is provable and names the key; an older copy is not a fork', async () => {
+  const disk = D.Disk.mint(alice);
+  const atBob = await D.Disk.receive((await disk.send(alice, bob.publicKey, { stamp: cheap })).file, bob, opts);
+  const atCarol = await D.Disk.receive((await disk.send(alice, carol.publicKey, { stamp: cheap })).file, carol, opts);
+  const fork = D.findFork(atBob.chain, atCarol.chain);
+  assert(fork && D.equal(fork.by, alice.publicKey) && fork.hopNumber === 1, 'fork by alice at hop 1');
+  assert(D.isForkPair(fork.first, fork.second), 'the two hops alone are the proof');
+  const further = await D.Disk.receive((await atCarol.send(carol, mallory.publicKey, { stamp: cheap })).file, mallory, opts);
+  assert(D.findFork(atCarol.chain, further.chain) === null, 'an older copy is not a fork');
+  assert(D.findFork(atBob.chain, further.chain) !== null, 'the fork is found from a descendant');
+});
+
+// ================================================================================
+section('Wrappers');
+
+await check('armored text and a zip both unwrap to the same disk file', async () => {
+  const { file } = await firstTrip();
+  const armored = D.armor(file);
+  assert(armored.startsWith('-----BEGIN FLOPPY-----\n') && armored.trimEnd().endsWith('-----END FLOPPY-----'), 'marker lines');
+  assert(armored.split('\n').every((line) => line.length <= 64), 'lines of at most 64 characters');
+  same(D.unarmor(armored), file);
+  same(D.unarmor(`Here you go:\r\n\r\n> ${armored.replace(/\n/g, '\r\n> ')}\r\nthanks`), file, 'survives quoting and CRLF');
+  same(D.unwrap(utf8(armored)), file, 'unwrap(text)');
+  same(D.unwrap(D.zipDisk('taxes.to-bob', file)), file, 'unwrap(zip)');
+  same(D.unwrap(file), file, 'unwrap(raw)');
+  const vectors = new URL('../../spec/vectors/', import.meta.url);
+  same(D.unwrap(new Uint8Array(fs.readFileSync(new URL('sealed-to-bob-finder.zip', vectors)))),
+    new Uint8Array(fs.readFileSync(new URL('sealed-to-bob.floppy', vectors))), 'a zip made by macOS Finder');
+  await throws('Malformed', () => D.unwrap(utf8('just some text')));
+  await throws('Malformed', () => D.unwrap(D.zipFile('notes.txt', utf8('not a disk'))));
+});
+
+await check('the shell colour comes from the disk ID alone', () => {
+  const disk = D.Disk.mint(alice);
+  const [name, hex] = D.shellColour(disk.id);
+  assert(typeof name === 'string' && /^#[0-9a-f]{6}$/.test(hex), 'a named colour');
+  assert(D.shellColour(disk.id)[0] === name, 'stable');
+});
+
+// ================================================================================
+section('Against the C# command line and the Python reader');
+
+if (!fs.existsSync(dll)) {
+  console.log(`  SKIPPED: ${dll} is not built.`);
+} else {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'floppynet-js-'));
+  const home = path.join(work, 'home');
+  fs.mkdirSync(home);
+  const floppy = (...args) => execFileSync('dotnet', [dll, ...args], { cwd: work, env: { ...process.env, FLOPPYNET_HOME: home }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  const web = D.KeyPair.generate();
+  floppy('keygen');
+  const cliKey = D.parsePublicKey(floppy('whoami'));
+  floppy('contact', 'add', 'web', web.toString());
+  let fromWeb;
+
+  await check('C# writes a sealed disk; JavaScript opens and fully verifies it', async () => {
+    fs.writeFileSync(path.join(work, 'hello.txt'), 'hello from C#\n');
+    floppy('mint', 'd.floppy', '--fill', 'c0392b');
+    floppy('attach', 'd.floppy', 'hello.txt');
+    floppy('write', 'd.floppy', '--text', 'Written by C#: caf\u00e9, {braces}.');
+    floppy('send', 'd.floppy', 'web');
+    const file = new Uint8Array(fs.readFileSync(path.join(work, 'd.to-web.floppy')));
+    const outside = await D.Envelope.parse(file).checkOutside();
+    assert(outside.signatureValid && outside.stampValid, "JavaScript accepts BouncyCastle's signature and stamp");
+    const disk = await D.Disk.receive(file, web); // real version-1 stamps, all of them
+    same(disk.maker, cliKey, 'maker');
+    same(disk.holder, web.publicKey, 'holder');
+    same(disk.volume.find('hello.txt').data, utf8('hello from C#\n'), 'contents');
+    assert(disk.volume.bodyText === 'Written by C#: caf\u00e9, {braces}.', `message from C#: ${disk.volume.bodyText}`);
+    same(disk.label.pixels, solid(0xc0, 0x39, 0x2b), 'label');
+    assert(D.shellColour(disk.id).length === 2, 'colour');
+
+    disk.volume.put('from-js.txt', utf8('hello from JavaScript\n'), 1_796_100_000);
+    const plain = { b: false, i: false, u: false, s: false, size: 24, colour: null, link: null };
+    disk.volume.setBody(D.docToRtf({ paragraphs: [
+      { align: 'center', runs: [{ ...plain, text: 'Reply', b: true, size: 36 }] },
+      { align: 'left', runs: [{ ...plain, text: 'Styled by JavaScript: ' }, { ...plain, text: 'na\u00efve', i: true, colour: '#c0392b' }, { ...plain, text: ' \u{1F4BE}' }] },
+    ] }));
+    disk.setLabel(web, solid(0x29, 0x80, 0xb9));
+    const sent = await disk.send(web, cliKey);
+    fromWeb = { file: sent.file, idHex: disk.idHex, tries: sent.tries };
+  });
+
+  await check('JavaScript writes a sealed disk; C# receives it and verifies every stamp', () => {
+    fs.writeFileSync(path.join(work, 'back.to-cli.floppy'), fromWeb.file);
+    const received = floppy('receive', 'back.to-cli.floppy');
+    assert(received.includes('from web') && received.includes(fromWeb.idHex.slice(0, 16)), `received: ${received}`);
+    const listing = floppy('read', 'back.floppy');
+    assert(listing.includes('from-js.txt') && listing.includes('hello.txt'), `listing: ${listing}`);
+    assert(listing.startsWith('Reply\nStyled by JavaScript: na\u00efve \u{1F4BE}'), `C# reads the styled message as text: ${listing}`);
+    assert(floppy('verify', 'back.floppy').startsWith('OK.'), 'C# full verification');
+    const chain = floppy('chain', 'back.floppy');
+    assert(/Label set by web \(#1\)/.test(chain), `chain: ${chain}`);
+    floppy('save', 'back.floppy', 'from-js.txt');
+    assert(fs.readFileSync(path.join(work, 'from-js.txt'), 'utf8') === 'hello from JavaScript\n', 'file contents');
+  });
+
+  await check('the Python reader agrees with both about a JavaScript-written file', () => {
+    const reader = path.join(root, 'python/read_disk.py');
+    const keyFile = path.join(home, 'key');
+    fs.writeFileSync(path.join(work, 'js-sealed.floppy'), fromWeb.file);
+    const out = JSON.parse(execFileSync('python3', [reader, path.join(work, 'js-sealed.floppy'), '--key', keyFile],
+      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }));
+    assert(out.disk_id === fromWeb.idHex && out.opened === true, 'same disk, opened with the recipient key');
+    assert(out.custody.length === 3 && out.label.set_by_custody_index === 1, 'three holders; label set by the second');
+    assert(out.attachments.map((e) => e.name).join() === 'from-js.txt,hello.txt', 'same attachments');
+    assert(out.body.text === 'Reply\nStyled by JavaScript: na\u00efve \u{1F4BE}', `Python reads the same message: ${out.body.text}`);
+  });
+
+  await check('C# sends it back open, as text; JavaScript reads the text and receives it', async () => {
+    floppy('send', 'back.floppy', 'web', '--open', '--text');
+    const armored = fs.readFileSync(path.join(work, 'back.to-web.floppy.txt'));
+    const file = D.unwrap(new Uint8Array(armored));
+    const { carried } = await D.Disk.readOpenTransit(file);
+    same(carried.holder, cliKey, 'as the sender held it');
+    const disk = await D.Disk.receive(file, web);
+    assert(disk.chain.length === 3 && disk.labelSetByCustodyIndex === 1, 'three hops; label still from the first web holding');
+  });
+
+  await check('a zip written by JavaScript is read directly by C#', async () => {
+    const disk = D.Disk.mint(web);
+    disk.volume.put('zipped.txt', utf8('in a zip\n'));
+    const { file } = await disk.send(web, cliKey);
+    fs.writeFileSync(path.join(work, 'gift.to-cli.floppy.zip'), D.zipDisk('gift.to-cli', file));
+    const info = floppy('info', 'gift.to-cli.floppy.zip');
+    assert(info.includes('in transit, sealed') && info.includes('Stamp      valid'), `info: ${info}`);
+    floppy('receive', 'gift.to-cli.floppy.zip', '--out', 'gift.floppy');
+    assert(floppy('read', 'gift.floppy').includes('zipped.txt'), 'contents after receive');
+  });
+
+  fs.rmSync(work, { recursive: true, force: true });
+}
+
+console.log();
+if (failures.length === 0) {
+  console.log(`All ${passed} checks passed.`);
+} else {
+  console.log(`${failures.length} FAILED, ${passed} passed:`);
+  for (const name of failures) console.log(`  - ${name}`);
+}
+process.exit(failures.length);
