@@ -3,7 +3,7 @@ using System.Text;
 
 namespace Floppynet;
 
-/// <summary>A file attached to the disk's message.</summary>
+/// <summary>A file attached to the disk's README.</summary>
 public sealed class VolumeEntry
 {
     public string Name { get; }
@@ -22,14 +22,14 @@ public sealed class VolumeEntry
 }
 
 /// <summary>
-/// What is on the floppy: one message and the files attached to it, like an email. The message body is RTF.
+/// What is on the floppy: one README and the files attached to it, like an email. The README is RTF.
 /// There are up to 224 attachments in one flat list; there are no folders. Someone who wants folders attaches
 /// an archive.
 ///
-/// The limit that matters is 1,474,560 bytes for the body and the attachments' data together. Names and
+/// The limit that matters is 1,474,560 bytes for the README and the attachments' data together. Names and
 /// timestamps ride free, which is why the number of attachments and the length of a name are capped.
 ///
-/// Serialized: bodyLength(u32) body count(u16), then per attachment nameLength(u8) name mtime(i64)
+/// Serialized: readmeLength(u32) readme count(u16), then per attachment nameLength(u8) name mtime(i64)
 /// dataLength(u32) data, attachments in ascending order of their UTF-8 name bytes. Integers are little-endian.
 /// </summary>
 public sealed class Volume
@@ -37,39 +37,39 @@ public sealed class Volume
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
     private readonly List<VolumeEntry> _entries = new();
-    private byte[] _body = Array.Empty<byte>();
+    private byte[] _readme = Array.Empty<byte>();
     private byte[]? _hash;
 
-    /// <summary>The message, as RTF. Empty when there is none.</summary>
-    public ReadOnlyMemory<byte> Body => _body;
-    /// <summary>The message as plain text, by the rule in the format's description.</summary>
-    public string BodyText => Rtf.ToPlainText(_body);
+    /// <summary>The README, as RTF. Empty when there is none.</summary>
+    public ReadOnlyMemory<byte> Readme => _readme;
+    /// <summary>The README as plain text, by the rule in the format's description.</summary>
+    public string ReadmeText => Rtf.ToPlainText(_readme);
     public IReadOnlyList<VolumeEntry> Entries => _entries;
     public int Count => _entries.Count;
-    /// <summary>Body bytes plus attachment data.</summary>
+    /// <summary>README bytes plus attachment data.</summary>
     public int UsedBytes { get; private set; }
     public int FreeBytes => Format.ContentCapBytes - UsedBytes;
-    public bool IsEmpty => _body.Length == 0 && _entries.Count == 0;
+    public bool IsEmpty => _readme.Length == 0 && _entries.Count == 0;
 
-    /// <summary>Replaces the message. The bytes must be RTF, or empty to remove it.</summary>
-    public void SetBody(ReadOnlySpan<byte> rtf)
+    /// <summary>Replaces the README. The bytes must be RTF, or empty to remove it.</summary>
+    public void SetReadme(ReadOnlySpan<byte> rtf)
     {
         if (rtf.Length != 0 && !rtf.StartsWith(Format.RtfSignature))
-            throw new FloppynetException(DiskError.BadBody, "A message body is RTF: it starts with {\\rtf1.");
-        long newUsed = (long)UsedBytes - _body.Length + rtf.Length;
+            throw new FloppynetException(DiskError.BadReadme, "A README is RTF: it starts with {\\rtf1.");
+        long newUsed = (long)UsedBytes - _readme.Length + rtf.Length;
         if (newUsed > Format.ContentCapBytes)
         {
             long over = newUsed - Format.ContentCapBytes;
             throw new FloppynetException(DiskError.DiskFull,
-                $"Disk full: the message is {rtf.Length:N0} bytes and there are {FreeBytes + _body.Length:N0} free. It is {over:N0} bytes too big.");
+                $"Disk full: the README is {rtf.Length:N0} bytes and there are {FreeBytes + _readme.Length:N0} free. It is {over:N0} bytes too big.");
         }
-        _body = rtf.ToArray();
+        _readme = rtf.ToArray();
         UsedBytes = (int)newUsed;
         _hash = null;
     }
 
-    /// <summary>Replaces the message with plain text, written as RTF.</summary>
-    public void SetBodyText(string text) => SetBody(Rtf.FromPlainText(text));
+    /// <summary>Replaces the README with plain text, written as RTF.</summary>
+    public void SetReadmeText(string text) => SetReadme(Rtf.FromPlainText(text));
 
     /// <summary>Attaches a file, or replaces the attachment that already has that name.</summary>
     public void Put(string name, ReadOnlySpan<byte> data, DateTimeOffset modified)
@@ -107,11 +107,11 @@ public sealed class Volume
         return true;
     }
 
-    /// <summary>Erases the disk: the message and every attachment.</summary>
+    /// <summary>Erases the disk: the README and every attachment.</summary>
     public void Clear()
     {
         _entries.Clear();
-        _body = Array.Empty<byte>();
+        _readme = Array.Empty<byte>();
         UsedBytes = 0;
         _hash = null;
     }
@@ -124,13 +124,13 @@ public sealed class Volume
 
     public byte[] Serialize()
     {
-        int size = 4 + _body.Length + 2;
+        int size = 4 + _readme.Length + 2;
         foreach (var e in _entries) size += 1 + e.NameBytes.Length + 8 + 4 + e.Data.Length;
         var buffer = new byte[size];
         var span = buffer.AsSpan();
-        BinaryPrimitives.WriteUInt32LittleEndian(span, (uint)_body.Length);
-        _body.CopyTo(span[4..]);
-        int at = 4 + _body.Length;
+        BinaryPrimitives.WriteUInt32LittleEndian(span, (uint)_readme.Length);
+        _readme.CopyTo(span[4..]);
+        int at = 4 + _readme.Length;
         BinaryPrimitives.WriteUInt16LittleEndian(span[at..], (ushort)_entries.Count);
         at += 2;
         foreach (var e in _entries)
@@ -151,7 +151,7 @@ public sealed class Volume
     /// <summary>SHA-256 of the serialized volume. This is what each hop commits to.</summary>
     public byte[] Hash() => (byte[])(_hash ??= Primitives.Sha256(Serialize())).Clone();
 
-    /// <summary>The hash of a disk with no message and no attachments: six zero bytes.</summary>
+    /// <summary>The hash of a disk with no README and no attachments: six zero bytes.</summary>
     public static byte[] EmptyHash { get; } = Primitives.Sha256(new byte[6]);
 
     public static Volume Parse(ReadOnlySpan<byte> serialized)
@@ -170,15 +170,15 @@ public sealed class Volume
         Span<byte> small = stackalloc byte[12];
 
         ReadExactly(stream, small[..4]);
-        uint bodyLength = BinaryPrimitives.ReadUInt32LittleEndian(small);
-        if (bodyLength > Format.ContentCapBytes)
+        uint readmeLength = BinaryPrimitives.ReadUInt32LittleEndian(small);
+        if (readmeLength > Format.ContentCapBytes)
             throw new FloppynetException(DiskError.Malformed, $"The disk holds more than {Format.ContentCapBytes:N0} bytes.");
-        var body = new byte[bodyLength];
-        ReadExactly(stream, body);
-        if (body.Length != 0 && !body.AsSpan().StartsWith(Format.RtfSignature))
-            throw new FloppynetException(DiskError.Malformed, "The message body is not RTF.");
-        volume._body = body;
-        long used = bodyLength;
+        var readme = new byte[readmeLength];
+        ReadExactly(stream, readme);
+        if (readme.Length != 0 && !readme.AsSpan().StartsWith(Format.RtfSignature))
+            throw new FloppynetException(DiskError.Malformed, "The README is not RTF.");
+        volume._readme = readme;
+        long used = readmeLength;
 
         ReadExactly(stream, small[..2]);
         int count = BinaryPrimitives.ReadUInt16LittleEndian(small);

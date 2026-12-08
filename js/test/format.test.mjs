@@ -53,7 +53,7 @@ const alice = D.KeyPair.generate(), bob = D.KeyPair.generate(), carol = D.KeyPai
 async function firstTrip(sealed = true) {
   const disk = D.Disk.mint(alice, solid(200, 30, 30), 1_796_000_000);
   disk.volume.put('hello.txt', utf8('hello'), 1_796_000_000);
-  disk.volume.setBodyText('Bob,\nthe file is attached.');
+  disk.volume.setReadmeText('Bob,\nthe file is attached.');
   const { file } = await disk.send(alice, bob.publicKey, { stamp: cheap, sealed, now: 1_796_000_060 });
   return { disk, file };
 }
@@ -97,39 +97,39 @@ section('Contents');
 const rtfBytes = (s) => Uint8Array.from(s, (ch) => ch.charCodeAt(0));
 const vectors = JSON.parse(fs.readFileSync(path.join(root, 'spec/rtf-vectors.json'), 'utf8'));
 
-await check('exactly 1,474,560 bytes fit; one more does not; the message shares the limit', async () => {
+await check('exactly 1,474,560 bytes fit; one more does not; the README shares the limit', async () => {
   const v = new D.Volume();
   v.put('full.bin', new Uint8Array(1_474_560));
   assert(v.freeBytes === 0, 'no bytes free');
   await throws('DiskFull', () => v.put('one-more.bin', new Uint8Array(1)));
-  await throws('DiskFull', () => v.setBodyText('x'));
+  await throws('DiskFull', () => v.setReadmeText('x'));
   v.put('full.bin', new Uint8Array(1_474_559));
   v.put('one-more.bin', new Uint8Array(1));
   assert(v.freeBytes === 0, 'full again');
 
   const w = new D.Volume();
-  const body = rtfBytes('{\\rtf1 ' + 'm'.repeat(1000) + '}');
-  w.setBody(body);
-  w.put('rest.bin', new Uint8Array(1_474_560 - body.length));
-  assert(w.freeBytes === 0 && w.usedBytes === 1_474_560, 'body plus data fill it');
-  await throws('DiskFull', () => w.setBody(rtfBytes('{\\rtf1 ' + 'm'.repeat(1001) + '}')));
-  w.setBody(rtfBytes('{\\rtf1 ' + 'm'.repeat(999) + '}'));
-  assert(w.freeBytes === 1, 'replacing frees the old body first');
+  const readme = rtfBytes('{\\rtf1 ' + 'm'.repeat(1000) + '}');
+  w.setReadme(readme);
+  w.put('rest.bin', new Uint8Array(1_474_560 - readme.length));
+  assert(w.freeBytes === 0 && w.usedBytes === 1_474_560, 'README plus data fill it');
+  await throws('DiskFull', () => w.setReadme(rtfBytes('{\\rtf1 ' + 'm'.repeat(1001) + '}')));
+  w.setReadme(rtfBytes('{\\rtf1 ' + 'm'.repeat(999) + '}'));
+  assert(w.freeBytes === 1, 'replacing frees the old README first');
 });
 
-await check('the message is set, replaced and cleared', async () => {
+await check('the README is set, replaced and cleared', async () => {
   const v = new D.Volume();
   assert(v.isEmpty && D.equal(v.serialize(), new Uint8Array(6)), 'an empty disk is six zero bytes');
   same(v.hash(), D.EMPTY_VOLUME_HASH, 'empty hash');
-  v.setBodyText('hello');
-  assert(v.bodyText === 'hello' && D.isRtf(v.body) && v.usedBytes === v.body.length, 'stored as RTF and counted');
-  await throws('BadBody', () => v.setBody(utf8('just some words')));
+  v.setReadmeText('hello');
+  assert(v.readmeText === 'hello' && D.isRtf(v.readme) && v.usedBytes === v.readme.length, 'stored as RTF and counted');
+  await throws('BadReadme', () => v.setReadme(utf8('just some words')));
   v.put('a.txt', utf8('12345'));
-  v.setBody(new Uint8Array(0));
-  assert(v.usedBytes === 5 && v.bodyText === '', 'cleared');
-  v.setBodyText('again');
+  v.setReadme(new Uint8Array(0));
+  assert(v.usedBytes === 5 && v.readmeText === '', 'cleared');
+  v.setReadmeText('again');
   v.clear();
-  assert(v.isEmpty, 'erasing takes the message too');
+  assert(v.isEmpty, 'erasing takes the README too');
 });
 
 await check('224 attachments and 255-byte names are the limits, and names are free', async () => {
@@ -158,22 +158,22 @@ await check('serialization is canonical and in UTF-8 byte order', () => {
   const replacement = String.fromCharCode(0xfffd) + '.txt', floppyDisk = String.fromCodePoint(0x1f4be) + '.txt';
   const names = ['b.txt', 'a.txt', 'Z.txt', 'é.txt', floppyDisk, replacement];
   const one = new D.Volume(), two = new D.Volume();
-  one.setBodyText('same message');
+  one.setReadmeText('same README');
   for (const n of names) one.put(n, utf8(n), 5);
   for (const n of [...names].reverse()) two.put(n, utf8(n), 5);
-  two.setBodyText('same message');
+  two.setReadmeText('same README');
   same(one.serialize(), two.serialize());
   const order = one.entries.map((e) => e.name);
   assert(order.indexOf(replacement) < order.indexOf(floppyDisk), 'UTF-8 order, not UTF-16 order');
   const back = D.Volume.read(one.serialize()).volume;
   same(back.serialize(), one.serialize(), 'round trip');
-  assert(back.bodyText === 'same message', 'the message comes back');
+  assert(back.readmeText === 'same README', 'the README comes back');
 });
 
 await check('a reader rejects volumes a writer could never produce', async () => {
   const u32 = (n) => Uint8Array.of(n & 255, (n >> 8) & 255, (n >> 16) & 255, (n >>> 24) & 255);
   const entry = (name, length, data = new Uint8Array(length)) => D.concat(Uint8Array.of(name.length), utf8(name), new Uint8Array(8), u32(length), data);
-  const vol = (body, count, ...entries) => D.concat(u32(body.length), body, Uint8Array.of(count & 255, count >> 8), ...entries);
+  const vol = (readme, count, ...entries) => D.concat(u32(readme.length), readme, Uint8Array.of(count & 255, count >> 8), ...entries);
   const none = new Uint8Array(0);
   const read = (bytes) => { const { volume, end } = D.Volume.read(bytes); if (end !== bytes.length) throw new D.FloppynetError('Malformed', 'extra'); return volume; };
   read(vol(none, 2, entry('a', 1), entry('b', 1)));
@@ -186,9 +186,9 @@ await check('a reader rejects volumes a writer could never produce', async () =>
     ['count lies', vol(none, 2, entry('a', 1))],
     ['trailing byte', D.concat(vol(none, 1, entry('a', 1)), Uint8Array.of(0))],
     ['data cut short', vol(none, 1, entry('a', 5, new Uint8Array(2)))],
-    ['body is not RTF', vol(utf8('not rtf'), 0)],
-    ['body cut short', Uint8Array.of(9, 0, 0, 0, 0x7b, 0x5c, 0x72)],
-    ['body longer than a disk', Uint8Array.of(0x01, 0x80, 0x16, 0x00)],
+    ['README is not RTF', vol(utf8('not rtf'), 0)],
+    ['README cut short', Uint8Array.of(9, 0, 0, 0, 0x7b, 0x5c, 0x72)],
+    ['README longer than a disk', Uint8Array.of(0x01, 0x80, 0x16, 0x00)],
     ['no count', new Uint8Array(5)],
     ['over the cap', vol(rtfBytes('{\\rtf1 x}'), 1, D.concat(Uint8Array.of(1, 0x61), new Uint8Array(8), u32(1_474_560 - 8)))],
   ]) {
@@ -211,7 +211,7 @@ await check('plain text is written as RTF by the shared vectors, and reads back'
     assert(String.fromCharCode(...rtf) === v.rtf, `${v.name}: same bytes as C# writes`);
     assert(D.rtfToText(rtf) === v.text.replace(/\r\n/g, '\n').replace(/\r/g, '\n'), `${v.name}: reads back`);
   }
-  assert(D.textToRtf('').length === 0, 'no text, no body');
+  assert(D.textToRtf('').length === 0, 'no text, no README');
 });
 
 await check('styles, colours, alignment and links survive writing and reading', () => {
@@ -230,7 +230,7 @@ await check('styles, colours, alignment and links survive writing and reading', 
   const shape = (d) => JSON.stringify(d.paragraphs.map((p) => [p.align, p.runs.map((r) => [r.text, r.b, r.i, r.u, r.s, r.size, r.colour, r.link])]));
   assert(shape(back) === shape(doc), `same document back: ${shape(back)}`);
   assert(D.rtfToText(rtf) === D.docToText(doc), 'and the same plain text');
-  assert(D.docToRtf({ paragraphs: [{ align: 'left', runs: [] }] }).length === 0, 'nothing to say is no body');
+  assert(D.docToRtf({ paragraphs: [{ align: 'left', runs: [] }] }).length === 0, 'nothing to say is no README');
 });
 
 await check('what a rich text box writes is read, and what must not be shown is not', () => {
@@ -306,7 +306,7 @@ await check('alice to bob to carol and back', async () => {
   const atBob = await D.Disk.receive(file, bob, opts);
   same(atBob.holder, bob.publicKey, 'holder');
   same(atBob.volume.find('hello.txt').data, utf8('hello'));
-  assert(atBob.volume.bodyText === 'Bob,\nthe file is attached.', 'the message arrives');
+  assert(atBob.volume.readmeText === 'Bob,\nthe file is attached.', 'the README arrives');
   atBob.volume.put('goodbye.txt', utf8('goodbye'));
   const toCarol = (await atBob.send(bob, carol.publicKey, { stamp: cheap, sealed: false })).file;
   const atCarol = await D.Disk.receive(toCarol, carol, opts);
@@ -540,13 +540,13 @@ if (!fs.existsSync(dll)) {
     same(disk.maker, cliKey, 'maker');
     same(disk.holder, web.publicKey, 'holder');
     same(disk.volume.find('hello.txt').data, utf8('hello from C#\n'), 'contents');
-    assert(disk.volume.bodyText === 'Written by C#: caf\u00e9, {braces}.', `message from C#: ${disk.volume.bodyText}`);
+    assert(disk.volume.readmeText === 'Written by C#: caf\u00e9, {braces}.', `README from C#: ${disk.volume.readmeText}`);
     same(disk.label.pixels, solid(0xc0, 0x39, 0x2b), 'label');
     assert(D.shellColour(disk.id).length === 2, 'colour');
 
     disk.volume.put('from-js.txt', utf8('hello from JavaScript\n'), 1_796_100_000);
     const plain = { b: false, i: false, u: false, s: false, size: 24, colour: null, link: null };
-    disk.volume.setBody(D.docToRtf({ paragraphs: [
+    disk.volume.setReadme(D.docToRtf({ paragraphs: [
       { align: 'center', runs: [{ ...plain, text: 'Reply', b: true, size: 36 }] },
       { align: 'left', runs: [{ ...plain, text: 'Styled by JavaScript: ' }, { ...plain, text: 'na\u00efve', i: true, colour: '#c0392b' }, { ...plain, text: ' \u{1F4BE}' }] },
     ] }));
@@ -561,7 +561,7 @@ if (!fs.existsSync(dll)) {
     assert(received.includes('from web') && received.includes(fromWeb.idHex.slice(0, 16)), `received: ${received}`);
     const listing = floppy('read', 'back.floppy');
     assert(listing.includes('from-js.txt') && listing.includes('hello.txt'), `listing: ${listing}`);
-    assert(listing.startsWith('Reply\nStyled by JavaScript: na\u00efve \u{1F4BE}'), `C# reads the styled message as text: ${listing}`);
+    assert(listing.startsWith('Reply\nStyled by JavaScript: na\u00efve \u{1F4BE}'), `C# reads the styled README as text: ${listing}`);
     assert(floppy('verify', 'back.floppy').startsWith('OK.'), 'C# full verification');
     const chain = floppy('chain', 'back.floppy');
     assert(/Label set by web \(#1\)/.test(chain), `chain: ${chain}`);
@@ -578,7 +578,7 @@ if (!fs.existsSync(dll)) {
     assert(out.disk_id === fromWeb.idHex && out.opened === true, 'same disk, opened with the recipient key');
     assert(out.custody.length === 3 && out.label.set_by_custody_index === 1, 'three holders; label set by the second');
     assert(out.attachments.map((e) => e.name).join() === 'from-js.txt,hello.txt', 'same attachments');
-    assert(out.body.text === 'Reply\nStyled by JavaScript: na\u00efve \u{1F4BE}', `Python reads the same message: ${out.body.text}`);
+    assert(out.readme.text === 'Reply\nStyled by JavaScript: na\u00efve \u{1F4BE}', `Python reads the same README: ${out.readme.text}`);
   });
 
   await check('C# sends it back open, as text; JavaScript reads the text and receives it', async () => {

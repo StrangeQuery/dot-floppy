@@ -3,8 +3,8 @@ using System.Text;
 namespace Floppynet;
 
 /// <summary>
-/// The two things the library needs to do with a message body: write plain text as RTF, and read any RTF body
-/// as plain text by the rule in the format's description. Showing a body with its styling is an app's job; on
+/// The two things the library needs to do with a README: write plain text as RTF, and read any RTF README
+/// as plain text by the rule in the format's description. Showing a README with its styling is an app's job; on
 /// Windows a rich text box reads and writes these bytes directly.
 /// </summary>
 public static class Rtf
@@ -35,9 +35,9 @@ public static class Rtf
         ["lquote"] = '\u2018', ["rquote"] = '\u2019', ["ldblquote"] = '\u201C', ["rdblquote"] = '\u201D',
     };
 
-    public static bool IsRtf(ReadOnlySpan<byte> body) => body.StartsWith(Format.RtfSignature);
+    public static bool IsRtf(ReadOnlySpan<byte> rtf) => rtf.StartsWith(Format.RtfSignature);
 
-    /// <summary>The message as plain text. Never throws: a body that is cut off or malformed is read as far as it goes.</summary>
+    /// <summary>The README as plain text. Never throws: RTF that is cut off or malformed is read as far as it goes.</summary>
     public static string ToPlainText(ReadOnlySpan<byte> rtf)
     {
         var text = new StringBuilder();
@@ -168,7 +168,7 @@ public static class Rtf
         return text.ToString();
     }
 
-    /// <summary>Writes plain text as an RTF body. Empty text gives an empty body.</summary>
+    /// <summary>Writes plain text as an RTF README. Empty text gives an empty README.</summary>
     public static byte[] FromPlainText(string text)
     {
         if (string.IsNullOrEmpty(text)) return Array.Empty<byte>();

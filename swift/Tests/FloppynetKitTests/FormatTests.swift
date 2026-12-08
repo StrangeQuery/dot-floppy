@@ -87,12 +87,12 @@ func labelPattern(_ seed: UInt8) -> [UInt8] {
 
 @Test func aDiskHoldsExactlyItsCapacity() throws {
     var v = Volume()
-    try v.setBodyText("hi")
-    let room = Format.contentCapBytes - v.body.count
+    try v.setReadmeText("hi")
+    let room = Format.contentCapBytes - v.readme.count
     try v.put("full", data: [UInt8](repeating: 7, count: room), modified: 0)
     #expect(v.freeBytes == 0)
     #expect(throws: FloppynetError.self) { try v.put("one more", data: [1], modified: 0) }
-    #expect(throws: FloppynetError.self) { try v.setBodyText("hi!") }
+    #expect(throws: FloppynetError.self) { try v.setReadmeText("hi!") }
 }
 
 @Test func atMost224Attachments() throws {
@@ -102,11 +102,11 @@ func labelPattern(_ seed: UInt8) -> [UInt8] {
     try v.put("000", data: [1], modified: 0)
 }
 
-@Test func aBodyIsEmptyOrRtf() throws {
+@Test func aReadmeIsEmptyOrRtf() throws {
     var v = Volume()
-    #expect(throws: FloppynetError.self) { try v.setBody(Array("hello".utf8)) }
-    try v.setBody(Array("{\\rtf1 x}".utf8))
-    try v.setBody([])
+    #expect(throws: FloppynetError.self) { try v.setReadme(Array("hello".utf8)) }
+    try v.setReadme(Array("{\\rtf1 x}".utf8))
+    try v.setReadme([])
     #expect(Volume().serialize() == [UInt8](repeating: 0, count: 6))
     #expect(Volume().hash == Volume.emptyHash)
 }
@@ -169,22 +169,22 @@ func plainTextWritesAsTheVectorSays(_ v: RtfVector) {
 @Test func onlySafeLinksAreLive() {
     for (url, live) in [("https://a.example", true), ("http://a", true), ("MAILTO:x@y", true), ("javascript:alert(1)", false),
                         ("file:///etc/passwd", false), ("https://a b", false), ("ftp://x", false)] {
-        let body = Array("{\\rtf1 {\\field{\\*\\fldinst HYPERLINK \"\(url)\"}{\\fldrslt go}}\\par}".utf8)
-        let run = Rtf.parse(body).paragraphs[0].runs[0]
+        let rtf = Array("{\\rtf1 {\\field{\\*\\fldinst HYPERLINK \"\(url)\"}{\\fldrslt go}}\\par}".utf8)
+        let run = Rtf.parse(rtf).paragraphs[0].runs[0]
         #expect(run.text == "go")
         #expect((run.link != nil) == live, "\(url)")
     }
 }
 
 @Test func aLinkWithAnUnclosedQuoteIsNotLive() {
-    let body = Array("{\\rtf1 {\\field{\\*\\fldinst HYPERLINK \"https://e.com}{\\fldrslt go}}\\par}".utf8)
-    #expect(Rtf.parse(body).paragraphs[0].runs[0].link == nil)
+    let rtf = Array("{\\rtf1 {\\field{\\*\\fldinst HYPERLINK \"https://e.com}{\\fldrslt go}}\\par}".utf8)
+    #expect(Rtf.parse(rtf).paragraphs[0].runs[0].link == nil)
 }
 
 @Test func aNestedFieldInstructionIsRead() {
     // The shape Apple's text system writes.
-    let body = Array("{\\rtf1 {\\field{\\*\\fldinst{HYPERLINK \"https://floppynet.org/\"}}{\\fldrslt here}}\\par}".utf8)
-    #expect(Rtf.parse(body).paragraphs[0].runs[0].link == "https://floppynet.org/")
+    let rtf = Array("{\\rtf1 {\\field{\\*\\fldinst{HYPERLINK \"https://floppynet.org/\"}}{\\fldrslt here}}\\par}".utf8)
+    #expect(Rtf.parse(rtf).paragraphs[0].runs[0].link == "https://floppynet.org/")
 }
 
 // ---- disks
@@ -192,7 +192,7 @@ func plainTextWritesAsTheVectorSays(_ v: RtfVector) {
 @Test func aDiskGoesThereAndBack() throws {
     let alice = KeyPair.generate(), bob = KeyPair.generate()
     var disk = try Disk.mint(alice, labelPixels: labelPattern(1))
-    try disk.volume.setBodyText("Bob, the file is attached.")
+    try disk.volume.setReadmeText("Bob, the file is attached.")
     try disk.volume.put("hello.txt", data: Array("hello".utf8), modified: 1_700_000_000)
     try disk.verify(quickVerify)
 
@@ -203,7 +203,7 @@ func plainTextWritesAsTheVectorSays(_ v: RtfVector) {
 
     var bobs = try Disk.receive(file, as: bob, options: quickVerify)
     #expect(bobs.holder == bob.publicKey && bobs.chain.count == 1 && bobs.id == disk.id)
-    #expect(bobs.volume.bodyText == "Bob, the file is attached.")
+    #expect(bobs.volume.readmeText == "Bob, the file is attached.")
     #expect(bobs.labelSetByCustodyIndex == 0)
 
     try bobs.volume.remove("hello.txt")
@@ -237,7 +237,7 @@ func plainTextWritesAsTheVectorSays(_ v: RtfVector) {
 @Test func anyChangedByteIsCaught() throws {
     let alice = KeyPair.generate(), bob = KeyPair.generate()
     var disk = try Disk.mint(alice)
-    try disk.volume.setBodyText("x")
+    try disk.volume.setReadmeText("x")
     let file = try disk.send(alice, to: bob.publicKey, options: quickSend)
     for offset in [9, 13, 16 + 40, 16 + 100, 16 + 140, 16 + 170, 16 + 200, 16 + 240 + 5, file.count - 1] {
         var bad = file

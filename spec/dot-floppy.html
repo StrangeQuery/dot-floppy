@@ -8,7 +8,7 @@
 <meta content="J. Whittington" name="author">
 <meta content="
        This document specifies the .floppy format, version 1. A .floppy file
-      is a virtual 3.5-inch floppy disk: an object that holds one message and
+      is a virtual 3.5-inch floppy disk: an object that holds one README and
       up to 224 attached files in 1,474,560 bytes, carries a 320x320 picture as
       its label, and records in a signed chain every key that has held it. A
       disk is handed from one holder to the next by a signed record that costs
@@ -1263,7 +1263,7 @@ li > p:last-of-type:only-child {
 <section id="section-abstract">
       <h2 id="abstract"><a href="#abstract" class="selfRef">Abstract</a></h2>
 <p id="section-abstract-1">This document specifies the .floppy format, version 1. A .floppy file
-      is a virtual 3.5-inch floppy disk: an object that holds one message and
+      is a virtual 3.5-inch floppy disk: an object that holds one README and
       up to 224 attached files in 1,474,560 bytes, carries a 320x320 picture as
       its label, and records in a signed chain every key that has held it. A
       disk is handed from one holder to the next by a signed record that costs
@@ -1392,7 +1392,7 @@ li > p:last-of-type:only-child {
             </ul>
 </li>
           <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.7">
-            <p id="section-toc.1-1.7.1"><a href="#section-7" class="auto internal xref">7</a>.  <a href="#name-the-body" class="internal xref">The Body</a></p>
+            <p id="section-toc.1-1.7.1"><a href="#section-7" class="auto internal xref">7</a>.  <a href="#name-the-readme" class="internal xref">The README</a></p>
 <ul class="compact toc ulBare ulEmpty">
 <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.7.2.1">
                 <p id="section-toc.1-1.7.2.1.1"><a href="#section-7.1" class="auto internal xref">7.1</a>.  <a href="#name-what-a-reader-shows" class="internal xref">What a Reader Shows</a></p>
@@ -1404,7 +1404,7 @@ li > p:last-of-type:only-child {
                 <p id="section-toc.1-1.7.2.3.1"><a href="#section-7.3" class="auto internal xref">7.3</a>.  <a href="#name-reading-exactly" class="internal xref">Reading, Exactly</a></p>
 </li>
               <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.7.2.4">
-                <p id="section-toc.1-1.7.2.4.1"><a href="#section-7.4" class="auto internal xref">7.4</a>.  <a href="#name-plain-text-of-a-body" class="internal xref">Plain Text of a Body</a></p>
+                <p id="section-toc.1-1.7.2.4.1"><a href="#section-7.4" class="auto internal xref">7.4</a>.  <a href="#name-plain-text-of-a-readme" class="internal xref">Plain Text of a README</a></p>
 </li>
               <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.7.2.5">
                 <p id="section-toc.1-1.7.2.5.1"><a href="#section-7.5" class="auto internal xref">7.5</a>.  <a href="#name-writing" class="internal xref">Writing</a></p>
@@ -1487,7 +1487,7 @@ li > p:last-of-type:only-child {
                 <p id="section-toc.1-1.11.2.7.1"><a href="#section-11.7" class="auto internal xref">11.7</a>.  <a href="#name-decompression-and-parsing-l" class="internal xref">Decompression and Parsing Limits</a></p>
 </li>
               <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.11.2.8">
-                <p id="section-toc.1-1.11.2.8.1"><a href="#section-11.8" class="auto internal xref">11.8</a>.  <a href="#name-the-body-never-fetches-or-r" class="internal xref">The Body Never Fetches or Runs Anything</a></p>
+                <p id="section-toc.1-1.11.2.8.1"><a href="#section-11.8" class="auto internal xref">11.8</a>.  <a href="#name-the-readme-never-fetches-or" class="internal xref">The README Never Fetches or Runs Anything</a></p>
 </li>
               <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.11.2.9">
                 <p id="section-toc.1-1.11.2.9.1"><a href="#section-11.9" class="auto internal xref">11.9</a>.  <a href="#name-links" class="internal xref">Links</a></p>
@@ -1547,7 +1547,7 @@ li > p:last-of-type:only-child {
 <a href="#section-1" class="section-number selfRef">1. </a><a href="#name-introduction" class="section-name selfRef">Introduction</a>
       </h2>
 <p id="section-1-1">A disk in the .floppy format is an object, not a message. Its holder
-      writes a message on it, attaches files, draws on its label, and hands it
+      writes a README on it, attaches files, draws on its label, and hands it
       to someone. After the hand-off the recipient holds the disk and the
       sender does not. A disk can be erased, reused, kept or passed on.<a href="#section-1-1" class="pilcrow">¶</a></p>
 <p id="section-1-2">A disk is a file. Everything that makes it that particular disk
@@ -2010,8 +2010,8 @@ offset  size  field
         limits (<a href="#volume" class="auto internal xref">Section 6.5</a>). The generating implementation does
         this by reading the state from the inflating stream as it goes: it
         refuses a hopCount above its ceiling before reading any hop, a
-        bodyLength above 1,474,560 before reading the body, and a running
-        total of body and data lengths above 1,474,560 before reading that
+        readmeLength above 1,474,560 before reading the README, and a running
+        total of README and data lengths above 1,474,560 before reading that
         attachment's data; after the volume it inflates at most one more byte,
         to find that nothing is left over. Nothing else bounds payloadLength
         beyond its being a u32.<a href="#section-4.3-3" class="pilcrow">¶</a></p>
@@ -2249,12 +2249,12 @@ signature      64   by setter over
         <h3 id="name-volume">
 <a href="#section-6.5" class="section-number selfRef">6.5. </a><a href="#name-volume" class="section-name selfRef">Volume</a>
         </h3>
-<p id="section-6.5-1">What is on the disk: one message and the files attached to it.
+<p id="section-6.5-1">What is on the disk: one README and the files attached to it.
         There are no folders.<a href="#section-6.5-1" class="pilcrow">¶</a></p>
 <div class="alignLeft art-ascii-art art-text artwork" id="section-6.5-2">
 <pre>
-bodyLength   4   u32
-body             the message, as RTF; may be empty
+readmeLength 4   u32
+readme           the README, as RTF; may be empty
 count        2   u16, at most 224
 then per attachment, in ascending order of name bytes:
   nameLength 1   1 to 255
@@ -2266,7 +2266,7 @@ then per attachment, in ascending order of name bytes:
 </div>
 <p id="section-6.5-3">Limits:<a href="#section-6.5-3" class="pilcrow">¶</a></p>
 <ul class="normal">
-<li class="normal" id="section-6.5-4.1">bodyLength plus the data lengths sum to at most 1,474,560 bytes.
+<li class="normal" id="section-6.5-4.1">readmeLength plus the data lengths sum to at most 1,474,560 bytes.
           Names and timestamps are not counted.<a href="#section-6.5-4.1" class="pilcrow">¶</a>
 </li>
           <li class="normal" id="section-6.5-4.2">At most 224 attachments.<a href="#section-6.5-4.2" class="pilcrow">¶</a>
@@ -2301,24 +2301,24 @@ then per attachment, in ascending order of name bytes:
         the generating implementation uses the file's modification time, in
         whole seconds. A reader <span class="bcp14">MUST</span> keep all 64 bits, since the
         volume's hash is taken over the bytes as written.<a href="#section-6.5-8" class="pilcrow">¶</a></p>
-<p id="section-6.5-9">An empty disk's volume is six zero bytes: no body, no
+<p id="section-6.5-9">An empty disk's volume is six zero bytes: no README, no
         attachments.<a href="#section-6.5-9" class="pilcrow">¶</a></p>
 </section>
 </div>
 </section>
 </div>
-<div id="body">
+<div id="readme">
 <section id="section-7">
-      <h2 id="name-the-body">
-<a href="#section-7" class="section-number selfRef">7. </a><a href="#name-the-body" class="section-name selfRef">The Body</a>
+      <h2 id="name-the-readme">
+<a href="#section-7" class="section-number selfRef">7. </a><a href="#name-the-readme" class="section-name selfRef">The README</a>
       </h2>
-<p id="section-7-1">The body is empty, or it is RTF <span>[<a href="#RTF" class="cite xref">RTF</a>]</span>: its first six
-      bytes are "{\rtf1". A disk whose body is anything else, including one to
+<p id="section-7-1">The README is empty, or it is RTF <span>[<a href="#RTF" class="cite xref">RTF</a>]</span>: its first six
+      bytes are "{\rtf1". A disk whose README is anything else, including one to
       five bytes, is malformed. That is the only check the format makes on a
-      body. A reader <span class="bcp14">MUST NOT</span> refuse a body for what else is in
+      README. A reader <span class="bcp14">MUST NOT</span> refuse a README for what else is in
       it, because a reader shows the part of RTF listed here and skips the
       rest, which is how RTF is meant to be read.<a href="#section-7-1" class="pilcrow">¶</a></p>
-<div id="body-show">
+<div id="readme-show">
 <section id="section-7.1">
         <h3 id="name-what-a-reader-shows">
 <a href="#section-7.1" class="section-number selfRef">7.1. </a><a href="#name-what-a-reader-shows" class="section-name selfRef">What a Reader Shows</a>
@@ -2351,7 +2351,7 @@ then per attachment, in ascending order of name bytes:
             </tr>
             <tr>
               <td class="text-left" rowspan="1" colspan="1">colour</td>
-              <td class="text-left" rowspan="1" colspan="1">\cfN with \colortbl; an entry with no colour values is the reader's default ink (<a href="#body-reader-rules" class="auto internal xref">Section 7.2</a>)</td>
+              <td class="text-left" rowspan="1" colspan="1">\cfN with \colortbl; an entry with no colour values is the reader's default ink (<a href="#readme-reader-rules" class="auto internal xref">Section 7.2</a>)</td>
             </tr>
             <tr>
               <td class="text-left" rowspan="1" colspan="1">alignment</td>
@@ -2367,7 +2367,7 @@ then per attachment, in ascending order of name bytes:
             </tr>
             <tr>
               <td class="text-left" rowspan="1" colspan="1">links</td>
-              <td class="text-left" rowspan="1" colspan="1">{\field{\*\fldinst HYPERLINK "url"}{\fldrslt text}}; see <a href="#body-reader-rules" class="auto internal xref">Section 7.2</a>
+              <td class="text-left" rowspan="1" colspan="1">{\field{\*\fldinst HYPERLINK "url"}{\fldrslt text}}; see <a href="#readme-reader-rules" class="auto internal xref">Section 7.2</a>
 </td>
             </tr>
           </tbody>
@@ -2386,13 +2386,13 @@ then per attachment, in ascending order of name bytes:
         attachment.<a href="#section-7.1-3" class="pilcrow">¶</a></p>
 </section>
 </div>
-<div id="body-reader-rules">
+<div id="readme-reader-rules">
 <section id="section-7.2">
         <h3 id="name-rules-for-readers">
 <a href="#section-7.2" class="section-number selfRef">7.2. </a><a href="#name-rules-for-readers" class="section-name selfRef">Rules for Readers</a>
         </h3>
 <ul class="normal">
-<li class="normal" id="section-7.2-1.1">Showing a body <span class="bcp14">MUST NOT</span> fetch anything and
+<li class="normal" id="section-7.2-1.1">Showing a README <span class="bcp14">MUST NOT</span> fetch anything and
           <span class="bcp14">MUST NOT</span> run anything.<a href="#section-7.2-1.1" class="pilcrow">¶</a>
 </li>
           <li class="normal" id="section-7.2-1.2">
@@ -2434,13 +2434,13 @@ then per attachment, in ascending order of name bytes:
           leave it empty, so that \cf0 is the default ink. \cfN beyond the
           table is the default ink, and a negative \cfN is read as \cf0.<a href="#section-7.2-1.3" class="pilcrow">¶</a>
 </li>
-          <li class="normal" id="section-7.2-1.4">A body that is not well formed (unbalanced braces, a cut-off
+          <li class="normal" id="section-7.2-1.4">A README that is not well formed (unbalanced braces, a cut-off
           control word) is shown as far as it can be read.<a href="#section-7.2-1.4" class="pilcrow">¶</a>
 </li>
         </ul>
 </section>
 </div>
-<div id="body-reading">
+<div id="readme-reading">
 <section id="section-7.3">
         <h3 id="name-reading-exactly">
 <a href="#section-7.3" class="section-number selfRef">7.3. </a><a href="#name-reading-exactly" class="section-name selfRef">Reading, Exactly</a>
@@ -2464,7 +2464,7 @@ then per attachment, in ascending order of name bytes:
           always fit in a signed 64-bit integer.<a href="#section-7.3-2.2" class="pilcrow">¶</a>
 </li>
           <li class="normal" id="section-7.3-2.3">A control symbol is a backslash and one other byte that is not
-          a letter, whatever it is; a backslash at the very end of the body is ignored. \'hh with
+          a letter, whatever it is; a backslash at the very end of the README is ignored. \'hh with
           two hex digits (either case) is one Windows-1252 character, whatever
           its value: \'0d is U+000D and \'09 is U+0009, not a line break or
           \tab. \' without two hex digits is passed over and shows nothing. A
@@ -2472,7 +2472,7 @@ then per attachment, in ascending order of name bytes:
           byte from 0x80 up, is an unknown control symbol.<a href="#section-7.3-2.3" class="pilcrow">¶</a>
 </li>
           <li class="normal" id="section-7.3-2.4">\binN is followed by N raw bytes, which are stepped over, in a
-          skipped group as anywhere else; N past the end of the body steps to
+          skipped group as anywhere else; N past the end of the README steps to
           the end. \bin with no number, or with N of 0 or less, steps over
           nothing.<a href="#section-7.3-2.4" class="pilcrow">¶</a>
 </li>
@@ -2512,12 +2512,12 @@ then per attachment, in ascending order of name bytes:
         </ul>
 </section>
 </div>
-<div id="body-plain">
+<div id="readme-plain">
 <section id="section-7.4">
-        <h3 id="name-plain-text-of-a-body">
-<a href="#section-7.4" class="section-number selfRef">7.4. </a><a href="#name-plain-text-of-a-body" class="section-name selfRef">Plain Text of a Body</a>
+        <h3 id="name-plain-text-of-a-readme">
+<a href="#section-7.4" class="section-number selfRef">7.4. </a><a href="#name-plain-text-of-a-readme" class="section-name selfRef">Plain Text of a README</a>
         </h3>
-<p id="section-7.4-1">Tools that need the message as text <span class="bcp14">MUST</span> derive it
+<p id="section-7.4-1">Tools that need the README as text <span class="bcp14">MUST</span> derive it
         as follows, so that they agree:<a href="#section-7.4-1" class="pilcrow">¶</a></p>
 <ul class="normal">
 <li class="normal" id="section-7.4-2.1">The shown characters in order, with \tab as U+0009 and \line as
@@ -2539,17 +2539,17 @@ then per attachment, in ascending order of name bytes:
           \row produce no separator, so text on either side of them runs
           together.<a href="#section-7.4-2.5" class="pilcrow">¶</a>
 </li>
-          <li class="normal" id="section-7.4-2.6">An empty body is the empty string.<a href="#section-7.4-2.6" class="pilcrow">¶</a>
+          <li class="normal" id="section-7.4-2.6">An empty README is the empty string.<a href="#section-7.4-2.6" class="pilcrow">¶</a>
 </li>
         </ul>
 </section>
 </div>
-<div id="body-writing">
+<div id="readme-writing">
 <section id="section-7.5">
         <h3 id="name-writing">
 <a href="#section-7.5" class="section-number selfRef">7.5. </a><a href="#name-writing" class="section-name selfRef">Writing</a>
         </h3>
-<p id="section-7.5-1">Writers <span class="bcp14">SHOULD</span> keep to the list in <a href="#body-show" class="auto internal xref">Section 7.1</a>. Text is written as follows:<a href="#section-7.5-1" class="pilcrow">¶</a></p>
+<p id="section-7.5-1">Writers <span class="bcp14">SHOULD</span> keep to the list in <a href="#readme-show" class="auto internal xref">Section 7.1</a>. Text is written as follows:<a href="#section-7.5-1" class="pilcrow">¶</a></p>
 <ul class="normal">
 <li class="normal" id="section-7.5-2.1">Characters from U+007F up, the C1 controls included, are written
           as \uN? with N signed 16-bit; a character beyond U+FFFF is two of
@@ -2564,10 +2564,10 @@ then per attachment, in ascending order of name bytes:
           <li class="normal" id="section-7.5-2.5">The other characters below U+0020 are dropped.<a href="#section-7.5-2.5" class="pilcrow">¶</a>
 </li>
         </ul>
-<p id="section-7.5-3">Text written this way reads back (<a href="#body-plain" class="auto internal xref">Section 7.4</a>) as
+<p id="section-7.5-3">Text written this way reads back (<a href="#readme-plain" class="auto internal xref">Section 7.4</a>) as
         the original text with each CR LF and each lone CR turned into LF and
         the dropped characters gone.<a href="#section-7.5-3" class="pilcrow">¶</a></p>
-<p id="section-7.5-4">The smallest body that says "hi" is:<a href="#section-7.5-4" class="pilcrow">¶</a></p>
+<p id="section-7.5-4">The smallest README that says "hi" is:<a href="#section-7.5-4" class="pilcrow">¶</a></p>
 <div class="alignLeft art-ascii-art art-text artwork" id="section-7.5-5">
 <pre>
 {\rtf1\ansi hi\par}
@@ -2583,10 +2583,10 @@ then per attachment, in ascending order of name bytes:
 </div>
 <p id="section-7.5-8">The prefix is one line with no line break inside it, and it ends
         with the space after "\fs24". Text ending in a line break therefore
-        ends with an empty paragraph; empty text is an empty body. Writers need
+        ends with an empty paragraph; empty text is an empty README. Writers need
         not match these bytes, only what they read as.<a href="#section-7.5-8" class="pilcrow">¶</a></p>
-<p id="section-7.5-9">The RTF test vectors (<a href="#vectors-rtf" class="auto internal xref">Appendix A.2</a>) hold bodies with
-        the plain text each must read as, and plain texts with the body the
+<p id="section-7.5-9">The RTF test vectors (<a href="#vectors-rtf" class="auto internal xref">Appendix A.2</a>) hold READMEs with
+        the plain text each must read as, and plain texts with the README the
         generating implementation writes for each.<a href="#section-7.5-9" class="pilcrow">¶</a></p>
 </section>
 </div>
@@ -2616,7 +2616,7 @@ then per attachment, in ascending order of name bytes:
         the header checks (<a href="#header" class="auto internal xref">Section 4.1</a>), the length of every
         record, every key (<a href="#valid-key" class="auto internal xref">Section 3.2</a>), the hopCount against
         the reader's ceiling, the inflation rules (<a href="#deflate" class="auto internal xref">Section 4.3</a>),
-        and every limit and rule of the volume and body (<a href="#volume" class="auto internal xref">Section 6.5</a>, <a href="#body" class="auto internal xref">Section 7</a>). A file that fails any of
+        and every limit and rule of the volume and README (<a href="#volume" class="auto internal xref">Section 6.5</a>, <a href="#readme" class="auto internal xref">Section 7</a>). A file that fails any of
         these while being read is malformed, and is refused before any
         signature or stamp is checked. The ordered checks in <a href="#valid-floppy" class="auto internal xref">Section 8.3</a> and <a href="#receiving" class="auto internal xref">Section 8.4</a> apply to a file
         that parses; the order fixes which failure is reported when there is
@@ -2650,7 +2650,7 @@ then per attachment, in ascending order of name bytes:
           This is what makes "set by a holder three back, untouched since" a
           checked claim: an old label record put back later fails here.<a href="#section-8.3-2.4" class="pilcrow">¶</a>
 </li>
-          <li id="section-8.3-2.5">The volume obeys its limits and its rules (<a href="#volume" class="auto internal xref">Section 6.5</a>, <a href="#body" class="auto internal xref">Section 7</a>).<a href="#section-8.3-2.5" class="pilcrow">¶</a>
+          <li id="section-8.3-2.5">The volume obeys its limits and its rules (<a href="#volume" class="auto internal xref">Section 6.5</a>, <a href="#readme" class="auto internal xref">Section 7</a>).<a href="#section-8.3-2.5" class="pilcrow">¶</a>
 </li>
         </ol>
 <p id="section-8.3-3">To load a disk at rest, a reader parses the header; refuses a file
@@ -3014,9 +3014,9 @@ colour = palette[diskId[0] mod 10]
 <p id="section-11.7-1">A small DEFLATE stream can inflate to a very large output. The
         state has fixed-size records and a volume with hard limits, so a
         reader knows the most it can need: the genesis, the hops up to its own
-        ceiling, one label record, and the largest volume (a 4-byte body
+        ceiling, one label record, and the largest volume (a 4-byte README
         length, a 2-byte count, 224 entries of at most 1 + 255 + 8 + 4 bytes,
-        and 1,474,560 bytes of body and data). A reader bounds inflation by
+        and 1,474,560 bytes of README and data). A reader bounds inflation by
         that (<a href="#deflate" class="auto internal xref">Section 4.3</a>) and refuses lengths beyond the limits
         as it reads them, before allocating for them. The format leaves the
         chain length unbounded; the generating implementation refuses more
@@ -3029,21 +3029,21 @@ colour = palette[diskId[0] mod 10]
 </div>
 <div id="sec-rtf">
 <section id="section-11.8">
-        <h3 id="name-the-body-never-fetches-or-r">
-<a href="#section-11.8" class="section-number selfRef">11.8. </a><a href="#name-the-body-never-fetches-or-r" class="section-name selfRef">The Body Never Fetches or Runs Anything</a>
+        <h3 id="name-the-readme-never-fetches-or">
+<a href="#section-11.8" class="section-number selfRef">11.8. </a><a href="#name-the-readme-never-fetches-or" class="section-name selfRef">The README Never Fetches or Runs Anything</a>
         </h3>
 <p id="section-11.8-1">RTF can embed pictures and objects, refer to external files, and
         carry fields. A reader of this format shows only the listed subset
-        (<a href="#body-show" class="auto internal xref">Section 7.1</a>), never fetches anything and never runs
-        anything (<a href="#body-reader-rules" class="auto internal xref">Section 7.2</a>). A reader built on a
+        (<a href="#readme-show" class="auto internal xref">Section 7.1</a>), never fetches anything and never runs
+        anything (<a href="#readme-reader-rules" class="auto internal xref">Section 7.2</a>). A reader built on a
         general-purpose RTF importer risks doing either; implementations are
-        advised to use a reader that follows <a href="#body-reading" class="auto internal xref">Section 7.3</a>
+        advised to use a reader that follows <a href="#readme-reading" class="auto internal xref">Section 7.3</a>
         rather than a platform's RTF importer. Embedded pictures and objects
         are never shown.<a href="#section-11.8-1" class="pilcrow">¶</a></p>
-<p id="section-11.8-2">The exact reading rules (<a href="#body-reading" class="auto internal xref">Section 7.3</a>) exist so
+<p id="section-11.8-2">The exact reading rules (<a href="#readme-reading" class="auto internal xref">Section 7.3</a>) exist so
         that every reader shows the same text for the same bytes; a reader
-        that departs from them can show a different message from the one
-        another reader shows.<a href="#section-11.8-2" class="pilcrow">¶</a></p>
+        that departs from them can show a README differently from the way
+        another reader shows it.<a href="#section-11.8-2" class="pilcrow">¶</a></p>
 </section>
 </div>
 <div id="sec-links">
@@ -3184,7 +3184,7 @@ colour = palette[diskId[0] mod 10]
         <dd class="break"></dd>
 <dt id="section-13-2.11">Security considerations:</dt>
         <dd style="margin-left: 1.5em" id="section-13-2.12">See <a href="#security" class="auto internal xref">Section 11</a> of this document. The format holds
-        no executable content. A file may hold an RTF body; readers show a
+        no executable content. A file may hold an RTF README; readers show a
         fixed subset of it and never fetch or run anything it names. A file
         may hold attached files of any type, which are data to be handled by
         the receiving system's own rules for such files. Files are
@@ -3416,7 +3416,7 @@ colour = palette[diskId[0] mod 10]
           <dd class="break"></dd>
 <dt id="appendix-A.1-4.17">volume:</dt>
           <dd style="margin-left: 1.5em" id="appendix-A.1-4.18">"bytes" (the serialized volume), "sha256",
-          "body" (its bytes), "plainText" (<a href="#body-plain" class="auto internal xref">Section 7.4</a>) and
+          "readme" (its bytes), "plainText" (<a href="#readme-plain" class="auto internal xref">Section 7.4</a>) and
           "attachments", each with "name", "modified" and "data".<a href="#appendix-A.1-4.18" class="pilcrow">¶</a>
 </dd>
         <dd class="break"></dd>
@@ -3483,7 +3483,7 @@ colour = palette[diskId[0] mod 10]
             <tr>
               <td class="text-left" rowspan="1" colspan="1">written.floppy</td>
               <td class="text-left" rowspan="1" colspan="1">at rest</td>
-              <td class="text-left" rowspan="1" colspan="1">a body and an attachment</td>
+              <td class="text-left" rowspan="1" colspan="1">a README and an attachment</td>
             </tr>
             <tr>
               <td class="text-left" rowspan="1" colspan="1">open‑to‑bob.floppy</td>
@@ -3596,19 +3596,19 @@ colour = palette[diskId[0] mod 10]
         </h3>
 <p id="appendix-A.2-1">In rtf‑vectors.json, "rtf" values are bytes, one per character
         (Latin-1).<a href="#appendix-A.2-1" class="pilcrow">¶</a></p>
-<p id="appendix-A.2-2">"plainText" holds RTF bodies, each with "name", "rtf" and the
-        "text" (<a href="#body-plain" class="auto internal xref">Section 7.4</a>) it must read as. They cover the
-        reading rules of <a href="#body-reading" class="auto internal xref">Section 7.3</a>: paragraphs, skipped
+<p id="appendix-A.2-2">"plainText" holds RTF READMEs, each with "name", "rtf" and the
+        "text" (<a href="#readme-plain" class="auto internal xref">Section 7.4</a>) it must read as. They cover the
+        reading rules of <a href="#readme-reading" class="auto internal xref">Section 7.3</a>: paragraphs, skipped
         groups, \uN with \ucN and stand-ins, \*, \bin, links, Windows-1252,
         malformed input, and the rest. A reader is checked by reading each
-        body to plain text and comparing it with "text" exactly.<a href="#appendix-A.2-2" class="pilcrow">¶</a></p>
+        README to plain text and comparing it with "text" exactly.<a href="#appendix-A.2-2" class="pilcrow">¶</a></p>
 <p id="appendix-A.2-3">"fromText" holds plain texts, each with "name", "text" and the
-        "rtf" body the generating implementation writes for it (<a href="#body-writing" class="auto internal xref">Section 7.5</a>). These check a writer, by its output: a writer
+        "rtf" README the generating implementation writes for it (<a href="#readme-writing" class="auto internal xref">Section 7.5</a>). These check a writer, by its output: a writer
         need not produce those bytes, but what it writes for "text" has to
         read back as "text" with each CR LF and each lone CR turned into LF
-        (<a href="#body-writing" class="auto internal xref">Section 7.5</a>). A reader never produces CR, so for a
+        (<a href="#readme-writing" class="auto internal xref">Section 7.5</a>). A reader never produces CR, so for a
         text that holds one, such as the vector named "carriage returns",
-        the body does not read back as "text" itself.<a href="#appendix-A.2-3" class="pilcrow">¶</a></p>
+        the README does not read back as "text" itself.<a href="#appendix-A.2-3" class="pilcrow">¶</a></p>
 </section>
 </div>
 </section>

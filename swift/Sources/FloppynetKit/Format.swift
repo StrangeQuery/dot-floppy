@@ -25,7 +25,7 @@ public enum Format {
     static let flagSealed: UInt8 = 0x02
 
     // ---- contents
-    /// What a disk holds: the message body plus the attachments' data. Names and timestamps are not counted.
+    /// What a disk holds: the README plus the attachments' data. Names and timestamps are not counted.
     public static let contentCapBytes = 1_474_560
     public static let maxEntries = 224
     public static let maxNameBytes = 255
@@ -80,8 +80,8 @@ public enum DiskError: Sendable {
     case diskFull
     case tooManyFiles
     case badName
-    /// A message body that is not empty and is not RTF.
-    case badBody
+    /// A README that is not empty and is not RTF.
+    case badReadme
     case cancelled
 }
 

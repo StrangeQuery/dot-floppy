@@ -317,7 +317,7 @@ export class Hop {
   }
 }
 
-// ---- message body: RTF ------------------------------------------------------------------
+// ---- README: RTF ------------------------------------------------------------------------
 
 /** Windows-1252 for bytes 0x80 to 0x9F. The five unassigned bytes map to themselves. */
 const CP1252_HIGH = [0x20ac, 0x81, 0x201a, 0x0192, 0x201e, 0x2026, 0x2020, 0x2021, 0x02c6, 0x2030, 0x0160, 0x2039, 0x0152, 0x8d,
@@ -347,8 +347,8 @@ const hexValue = (b) => (b >= 0x30 && b <= 0x39 ? b - 0x30 : b >= 0x61 && b <= 0
 const sameStyle = (a, b) => a.b === b.b && a.i === b.i && a.u === b.u && a.s === b.s && a.size === b.size && a.colour === b.colour && a.link === b.link;
 
 /**
- * Reads a message body into paragraphs of styled runs: the part of RTF a Floppynet reader shows. Everything else
- * is skipped. Never throws: a body that is cut off or malformed is read as far as it goes.
+ * Reads a README into paragraphs of styled runs: the part of RTF a Floppynet reader shows. Everything else
+ * is skipped. Never throws: RTF that is cut off or malformed is read as far as it goes.
  *
  * Returns { paragraphs: [{ align: 'left' | 'center' | 'right', runs: [{ text, b, i, u, s, size, colour, link }] }] }.
  * size is in half points; colour is '#rrggbb' or null for the reader's own ink; link is a URL or null.
@@ -499,7 +499,7 @@ export function docToText(doc) {
   return doc.paragraphs.map((p) => p.runs.map((r) => r.text).join('')).join('\n');
 }
 
-/** The message as plain text, by the rule in the format's description. */
+/** The README as plain text, by the rule in the format's description. */
 export function rtfToText(rtf) {
   return docToText(parseRtf(rtf));
 }
@@ -521,7 +521,7 @@ function escapeRtf(textToEscape) {
 const RTF_HEAD = '{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1{\\fonttbl{\\f0\\fswiss Helvetica;}}';
 const asciiBytes = (s) => Uint8Array.from(s, (ch) => ch.charCodeAt(0));
 
-/** Writes plain text as an RTF body. Empty text gives an empty body. */
+/** Writes plain text as an RTF README. Empty text gives an empty README. */
 export function textToRtf(plain) {
   if (!plain) return new Uint8Array(0);
   let out = RTF_HEAD + '\\pard\\f0\\fs24 ';
@@ -529,7 +529,7 @@ export function textToRtf(plain) {
   return asciiBytes(out + '}');
 }
 
-/** Writes paragraphs of styled runs (the shape parseRtf returns) as an RTF body. Nothing to say gives an empty body. */
+/** Writes paragraphs of styled runs (the shape parseRtf returns) as an RTF README. Nothing to say gives an empty README. */
 export function docToRtf(doc) {
   const paragraphs = doc.paragraphs ?? [];
   if (!paragraphs.some((p) => p.runs.some((r) => r.text.length > 0))) return new Uint8Array(0);
@@ -554,8 +554,8 @@ export function docToRtf(doc) {
       if (size !== DEFAULT_SIZE && size >= 2 && size <= 400) words += '\\fs' + size;
       const cf = r.colour ? colours.indexOf(r.colour.toLowerCase()) + 1 : 0;
       if (cf > 0) words += '\\cf' + cf;
-      const body = words ? `{${words} ${escapeRtf(r.text)}}` : escapeRtf(r.text);
-      out += r.link && isSafeLink(r.link) ? `{\\field{\\*\\fldinst HYPERLINK "${r.link}"}{\\fldrslt ${body}}}` : body;
+      const inner = words ? `{${words} ${escapeRtf(r.text)}}` : escapeRtf(r.text);
+      out += r.link && isSafeLink(r.link) ? `{\\field{\\*\\fldinst HYPERLINK "${r.link}"}{\\fldrslt ${inner}}}` : inner;
     }
     out += '\\par\n';
   }
@@ -595,22 +595,22 @@ function isWellFormed(str) {
 const grouped = (n) => n.toLocaleString('en-US');
 
 /**
- * What is on the floppy: one message and the files attached to it, like an email. The message body is RTF.
- * Up to 224 attachments in one flat list, names up to 255 bytes, and 1,474,560 bytes for the body and the
+ * What is on the floppy: one README and the files attached to it, like an email. The README is RTF.
+ * Up to 224 attachments in one flat list, names up to 255 bytes, and 1,474,560 bytes for the README and the
  * attachments' data together. Names are free.
  */
 export class Volume {
   constructor() {
-    /** The message, as RTF. Empty when there is none. */
-    this.body = new Uint8Array(0);
+    /** The README, as RTF. Empty when there is none. */
+    this.readme = new Uint8Array(0);
     /** @type {{name: string, nameBytes: Uint8Array, modified: number, data: Uint8Array}[]} */
     this.entries = [];
     this.usedBytes = 0;
   }
   get freeBytes() { return Format.contentCapBytes - this.usedBytes; }
-  get isEmpty() { return this.body.length === 0 && this.entries.length === 0; }
-  /** The message as plain text. */
-  get bodyText() { return rtfToText(this.body); }
+  get isEmpty() { return this.readme.length === 0 && this.entries.length === 0; }
+  /** The README as plain text. */
+  get readmeText() { return rtfToText(this.readme); }
 
   #indexOf(nameBytes) {
     let low = 0, high = this.entries.length - 1;
@@ -623,20 +623,20 @@ export class Volume {
     return ~low;
   }
 
-  /** Replaces the message. The bytes must be RTF, or empty to remove it. */
-  setBody(rtf) {
-    if (rtf.length !== 0 && !isRtf(rtf)) fail('BadBody', 'A message body is RTF: it starts with {\\rtf1.');
-    const used = this.usedBytes - this.body.length + rtf.length;
+  /** Replaces the README. The bytes must be RTF, or empty to remove it. */
+  setReadme(rtf) {
+    if (rtf.length !== 0 && !isRtf(rtf)) fail('BadReadme', 'A README is RTF: it starts with {\\rtf1.');
+    const used = this.usedBytes - this.readme.length + rtf.length;
     if (used > Format.contentCapBytes) {
       const over = used - Format.contentCapBytes;
-      fail('DiskFull', `Disk full: the message is ${grouped(rtf.length)} bytes and there are ${grouped(this.freeBytes + this.body.length)} free. It is ${grouped(over)} bytes too big.`);
+      fail('DiskFull', `Disk full: the README is ${grouped(rtf.length)} bytes and there are ${grouped(this.freeBytes + this.readme.length)} free. It is ${grouped(over)} bytes too big.`);
     }
-    this.body = rtf.slice();
+    this.readme = rtf.slice();
     this.usedBytes = used;
   }
 
-  /** Replaces the message with plain text, written as RTF. */
-  setBodyText(plain) { this.setBody(textToRtf(plain)); }
+  /** Replaces the README with plain text, written as RTF. */
+  setReadmeText(plain) { this.setReadme(textToRtf(plain)); }
 
   /** Attaches a file, or replaces the attachment that already has that name. */
   put(name, data, modified = nowSeconds()) {
@@ -662,18 +662,18 @@ export class Volume {
     return true;
   }
 
-  /** Erases the disk: the message and every attachment. */
-  clear() { this.entries = []; this.body = new Uint8Array(0); this.usedBytes = 0; }
+  /** Erases the disk: the README and every attachment. */
+  clear() { this.entries = []; this.readme = new Uint8Array(0); this.usedBytes = 0; }
   find(name) { const i = this.#indexOf(text.encode(name)); return i >= 0 ? this.entries[i] : null; }
 
   serialize() {
-    let size = 4 + this.body.length + 2;
+    let size = 4 + this.readme.length + 2;
     for (const e of this.entries) size += 1 + e.nameBytes.length + 12 + e.data.length;
     const out = new Uint8Array(size);
     const dv = view(out);
-    dv.setUint32(0, this.body.length, true);
-    out.set(this.body, 4);
-    let at = 4 + this.body.length;
+    dv.setUint32(0, this.readme.length, true);
+    out.set(this.readme, 4);
+    let at = 4 + this.readme.length;
     dv.setUint16(at, this.entries.length, true); at += 2;
     for (const e of this.entries) {
       out[at++] = e.nameBytes.length;
@@ -693,15 +693,15 @@ export class Volume {
     const tooMuch = () => fail('Malformed', `The disk holds more than ${grouped(Format.contentCapBytes)} bytes.`);
     const dv = view(bytes);
     if (at + 4 > bytes.length) short();
-    const bodyLength = dv.getUint32(at, true); at += 4;
-    if (bodyLength > Format.contentCapBytes) tooMuch();
-    if (at + bodyLength + 2 > bytes.length) short();
+    const readmeLength = dv.getUint32(at, true); at += 4;
+    if (readmeLength > Format.contentCapBytes) tooMuch();
+    if (at + readmeLength + 2 > bytes.length) short();
     const volume = new Volume();
-    volume.body = bytes.slice(at, at + bodyLength); at += bodyLength;
-    if (bodyLength !== 0 && !isRtf(volume.body)) fail('Malformed', 'The message body is not RTF.');
+    volume.readme = bytes.slice(at, at + readmeLength); at += readmeLength;
+    if (readmeLength !== 0 && !isRtf(volume.readme)) fail('Malformed', 'The README is not RTF.');
     const count = dv.getUint16(at, true); at += 2;
     if (count > Format.maxEntries) fail('Malformed', `The disk claims ${count} attachments; the limit is ${Format.maxEntries}.`);
-    let used = bodyLength, previous = null;
+    let used = readmeLength, previous = null;
     for (let i = 0; i < count; i++) {
       if (at + 1 > bytes.length) short();
       const nameLength = bytes[at++];
@@ -728,7 +728,7 @@ export class Volume {
   }
 }
 
-/** The hash of a disk with no message and no attachments: six zero bytes. */
+/** The hash of a disk with no README and no attachments: six zero bytes. */
 export const EMPTY_VOLUME_HASH = sha256(new Uint8Array(6));
 
 // ---- label ----------------------------------------------------------------------------

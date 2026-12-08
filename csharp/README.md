@@ -41,13 +41,13 @@ floppy send taxes.floppy bob              # stamps it, seals it to Bob, removes 
 
 ```
 floppy receive taxes.to-bob.floppy
-floppy read taxes.floppy                  # the message, then what is attached
+floppy read taxes.floppy                  # the README, then what is attached
 floppy save taxes.floppy figures.csv
 floppy chain taxes.floppy                 # everyone who has held it
 ```
 
 To give someone something to try Floppynet against, keep a key in a file and answer what is sent to
-it. `reply` takes in the disk, adds one line to the message, and sends it straight back to whoever
+it. `reply` takes in the disk, adds one line to the README, and sends it straight back to whoever
 sent it, whose key is on the outside:
 
 ```
@@ -58,7 +58,7 @@ floppy reply hello.to-jane.floppy --as jane.key
 It writes `hello.to-<sender>.floppy`, keeps no copy, and answers disks from strangers too. Without
 `--as` it replies as you; `--line` sets the line.
 
-`floppy help` lists everything. `write --rtf` takes a message with styling, and `read --rtf` gives
+`floppy help` lists everything. `write --rtf` takes a README with styling, and `read --rtf` gives
 one back. `--open` sends a disk anyone can read. `receive` refuses disks from
 keys that are not in your contacts unless you pass `--stranger`.
 
@@ -71,7 +71,7 @@ var alice = KeyPair.Generate();
 var bob = KeyPair.Generate();
 
 var disk = Disk.Mint(alice);
-disk.Volume.SetBodyText("Bob, the file is attached.");   // or SetBody(rtf) with styling
+disk.Volume.SetReadmeText("Bob, the file is attached."); // or SetReadme(rtf) with styling
 disk.Volume.Put("hello.txt", "hello"u8, DateTimeOffset.UtcNow);
 byte[] inTransit = disk.Send(alice, bob.Public);     // stamped and sealed
 
@@ -82,8 +82,8 @@ Envelope outside = Envelope.Parse(inTransit);        // what a carrier can see, 
 var (signed, stamped) = outside.CheckOutside();
 ```
 
-A disk's contents are a message and a flat list of attachments, like an email. The message is RTF,
-which is what a Windows rich text box reads and writes: `Volume.Body` goes straight into one and
-`SetBody` takes what comes out. `Rtf.ToPlainText` and `Rtf.FromPlainText` cover everything else.
+A disk's contents are a README and a flat list of attachments, like an email. The README is RTF,
+which is what a Windows rich text box reads and writes: `Volume.Readme` goes straight into one and
+`SetReadme` takes what comes out. `Rtf.ToPlainText` and `Rtf.FromPlainText` cover everything else.
 Attachments are `Put`, `Find`, `Remove` and `Entries`. Opening one is copying it to a temp folder
 and asking the OS to open it. Dropping a file on a disk is `Put`.

@@ -60,8 +60,8 @@ internal static class Vectors
         File.WriteAllBytes(Path.Combine(folder, "minted.floppy"), DiskFile.Save(disk));
         disks.Add(Describe("minted.floppy", "at rest", disk));
 
-        // 2. Written on: a message, an attachment and a label, still at rest.
-        disk.Volume.SetBodyText("Hello, Bob.\nThe figures are attached. Café ☕");
+        // 2. Written on: a README, an attachment and a label, still at rest.
+        disk.Volume.SetReadmeText("Hello, Bob.\nThe figures are attached. Café ☕");
         disk.Volume.Put("figures.csv", Encoding.UTF8.GetBytes("year,total\n2026,1474560\n"), Modified);
         var pixels = new byte[Format.LabelPixelBytes];
         for (int i = 0; i < pixels.Length; i += 3) { pixels[i] = 0xF5; pixels[i + 1] = 0xE0; pixels[i + 2] = 0x8A; }
@@ -181,8 +181,8 @@ internal static class Vectors
             {
                 ["bytes"] = Hex(volume.Serialize()),
                 ["sha256"] = Hex(volume.Hash()),
-                ["body"] = Hex(volume.Body.Span),
-                ["plainText"] = volume.BodyText,
+                ["readme"] = Hex(volume.Readme.Span),
+                ["plainText"] = volume.ReadmeText,
                 ["attachments"] = new JsonArray(volume.Entries.Select(e => (JsonNode)new JsonObject
                 {
                     ["name"] = e.Name,
@@ -389,7 +389,7 @@ internal static class Vectors
             Check.Equal((string)node["holder"]!, Hex(disk.Holder.Bytes), $"{file} holder");
             Check.Equal((string)node["label"]!["recordSha256"]!, Hex(disk.Label.Hash()), $"{file} label");
             Check.Equal((string)node["volume"]!["sha256"]!, Hex(disk.Volume.Hash()), $"{file} volume");
-            Check.Equal((string)node["volume"]!["plainText"]!, disk.Volume.BodyText, $"{file} message");
+            Check.Equal((string)node["volume"]!["plainText"]!, disk.Volume.ReadmeText, $"{file} README");
             Check.Equal(node["hops"]!.AsArray().Count, disk.Chain.Count, $"{file} hops");
         }
 

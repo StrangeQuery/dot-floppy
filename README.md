@@ -1,7 +1,7 @@
 # .floppy
 
 The .floppy format, version 1. A .floppy file is a virtual 3.5-inch floppy disk: an object that
-holds one message and up to 224 attached files in 1,474,560 bytes, carries a 320x320 picture as its
+holds one README and up to 224 attached files in 1,474,560 bytes, carries a 320x320 picture as its
 label, and records in a signed chain every key that has held it. A disk is handed from one holder to
 the next by a signed record that costs a small proof of work, and it is sealed to its recipient by
 default. The format needs no server, no registry and no account: identity is an Ed25519 key that
@@ -17,7 +17,7 @@ spec/
   dot-floppy.xml            the specification (xml2rfc v3 source)
   dot-floppy.txt  .html     the specification, rendered
   vectors/                  disk files and every value in them, down to sealing and stamping intermediates
-  rtf-vectors.json          RTF bodies with the plain text each must read as
+  rtf-vectors.json          RTF READMEs with the plain text each must read as
 csharp/                     the reference library, the floppy tool and their tests (see csharp/README.md)
   Floppynet.sln
   src/Floppynet/            the library, namespace Floppynet
@@ -94,13 +94,13 @@ floppy send taxes.floppy bob                # stamps it, seals it to Bob, remove
 
 ```
 floppy receive taxes.to-bob.floppy
-floppy read taxes.floppy                    # the message, then what is attached
+floppy read taxes.floppy                    # the README, then what is attached
 floppy save taxes.floppy figures.csv
 floppy chain taxes.floppy                   # everyone who has held it
 ```
 
 To answer disks sent to a key kept in a file, `reply` takes in the disk, adds one line to the
-message, and sends it straight back to whoever sent it, whose key is on the outside:
+README, and sends it straight back to whoever sent it, whose key is on the outside:
 
 ```
 floppy keygen --out jane.key                # prints the public key to hand out
@@ -110,7 +110,7 @@ floppy reply hello.to-jane.floppy --as jane.key
 It writes `hello.to-<sender>.floppy`, keeps no copy, and answers disks from strangers too. Without
 `--as` it replies as you; `--line` sets the line.
 
-`floppy help` lists everything. `write --rtf` takes a message with styling, and `read --rtf` gives
+`floppy help` lists everything. `write --rtf` takes a README with styling, and `read --rtf` gives
 one back. `--open` sends a disk anyone can read. `receive` refuses disks from keys that are not in
 your contacts unless you pass `--stranger`.
 

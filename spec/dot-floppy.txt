@@ -15,7 +15,7 @@ Abstract
 
    This document specifies the .floppy format, version 1.  A .floppy
    file is a virtual 3.5-inch floppy disk: an object that holds one
-   message and up to 224 attached files in 1,474,560 bytes, carries a
+   README and up to 224 attached files in 1,474,560 bytes, carries a
    320x320 picture as its label, and records in a signed chain every key
    that has held it.  A disk is handed from one holder to the next by a
    signed record that costs a small proof of work, and it is sealed to
@@ -88,11 +88,11 @@ Table of Contents
      6.3.  Stamp . . . . . . . . . . . . . . . . . . . . . . . . . .  12
      6.4.  Label (307,328 Bytes) . . . . . . . . . . . . . . . . . .  13
      6.5.  Volume  . . . . . . . . . . . . . . . . . . . . . . . . .  14
-   7.  The Body  . . . . . . . . . . . . . . . . . . . . . . . . . .  15
+   7.  The README  . . . . . . . . . . . . . . . . . . . . . . . . .  15
      7.1.  What a Reader Shows . . . . . . . . . . . . . . . . . . .  15
      7.2.  Rules for Readers . . . . . . . . . . . . . . . . . . . .  16
      7.3.  Reading, Exactly  . . . . . . . . . . . . . . . . . . . .  17
-     7.4.  Plain Text of a Body  . . . . . . . . . . . . . . . . . .  19
+     7.4.  Plain Text of a README  . . . . . . . . . . . . . . . . .  19
      7.5.  Writing . . . . . . . . . . . . . . . . . . . . . . . . .  19
    8.  Validity and Receiving  . . . . . . . . . . . . . . . . . . .  20
      8.1.  Holder  . . . . . . . . . . . . . . . . . . . . . . . . .  20
@@ -125,7 +125,7 @@ Internet-Draft               .floppy Format                December 2026
      11.5.  Stamps as a Cost . . . . . . . . . . . . . . . . . . . .  26
      11.6.  Signature Strictness . . . . . . . . . . . . . . . . . .  26
      11.7.  Decompression and Parsing Limits . . . . . . . . . . . .  26
-     11.8.  The Body Never Fetches or Runs Anything  . . . . . . . .  27
+     11.8.  The README Never Fetches or Runs Anything  . . . . . . .  27
      11.9.  Links  . . . . . . . . . . . . . . . . . . . . . . . . .  27
      11.10. Attachment Names . . . . . . . . . . . . . . . . . . . .  27
      11.11. Key Loss and Compromise  . . . . . . . . . . . . . . . .  28
@@ -144,7 +144,7 @@ Internet-Draft               .floppy Format                December 2026
 1.  Introduction
 
    A disk in the .floppy format is an object, not a message.  Its holder
-   writes a message on it, attaches files, draws on its label, and hands
+   writes a README on it, attaches files, draws on its label, and hands
    it to someone.  After the hand-off the recipient holds the disk and
    the sender does not.  A disk can be erased, reused, kept or passed
    on.
@@ -507,11 +507,11 @@ Internet-Draft               .floppy Format                December 2026
 
 
    stream as it goes: it refuses a hopCount above its ceiling before
-   reading any hop, a bodyLength above 1,474,560 before reading the
-   body, and a running total of body and data lengths above 1,474,560
-   before reading that attachment's data; after the volume it inflates
-   at most one more byte, to find that nothing is left over.  Nothing
-   else bounds payloadLength beyond its being a u32.
+   reading any hop, a readmeLength above 1,474,560 before reading the
+   README, and a running total of README and data lengths above
+   1,474,560 before reading that attachment's data; after the volume it
+   inflates at most one more byte, to find that nothing is left over.
+   Nothing else bounds payloadLength beyond its being a u32.
 
    The ceiling applies to the hopCount read from a state, and on
    receiving to the chain with the envelope's hop appended: a reader
@@ -738,11 +738,11 @@ Internet-Draft               .floppy Format                December 2026
 
 6.5.  Volume
 
-   What is on the disk: one message and the files attached to it.  There
+   What is on the disk: one README and the files attached to it.  There
    are no folders.
 
-   bodyLength   4   u32
-   body             the message, as RTF; may be empty
+   readmeLength 4   u32
+   readme           the README, as RTF; may be empty
    count        2   u16, at most 224
    then per attachment, in ascending order of name bytes:
      nameLength 1   1 to 255
@@ -753,7 +753,7 @@ Internet-Draft               .floppy Format                December 2026
 
    Limits:
 
-   *  bodyLength plus the data lengths sum to at most 1,474,560 bytes.
+   *  readmeLength plus the data lengths sum to at most 1,474,560 bytes.
       Names and timestamps are not counted.
 
    *  At most 224 attachments.
@@ -798,14 +798,14 @@ Internet-Draft               .floppy Format                December 2026
    whole seconds.  A reader MUST keep all 64 bits, since the volume's
    hash is taken over the bytes as written.
 
-   An empty disk's volume is six zero bytes: no body, no attachments.
+   An empty disk's volume is six zero bytes: no README, no attachments.
 
-7.  The Body
+7.  The README
 
-   The body is empty, or it is RTF [RTF]: its first six bytes are
-   "{\rtf1".  A disk whose body is anything else, including one to five
-   bytes, is malformed.  That is the only check the format makes on a
-   body.  A reader MUST NOT refuse a body for what else is in it,
+   The README is empty, or it is RTF [RTF]: its first six bytes are
+   "{\rtf1".  A disk whose README is anything else, including one to
+   five bytes, is malformed.  That is the only check the format makes on
+   a README.  A reader MUST NOT refuse a README for what else is in it,
    because a reader shows the part of RTF listed here and skips the
    rest, which is how RTF is meant to be read.
 
@@ -886,8 +886,8 @@ Internet-Draft               .floppy Format                December 2026
 
 7.2.  Rules for Readers
 
-   *  Showing a body MUST NOT fetch anything and MUST NOT run anything.
-
+   *  Showing a README MUST NOT fetch anything and MUST NOT run
+      anything.
 
 
 
@@ -934,7 +934,7 @@ Internet-Draft               .floppy Format                December 2026
       beyond the table is the default ink, and a negative \cfN is read
       as \cf0.
 
-   *  A body that is not well formed (unbalanced braces, a cut-off
+   *  A README that is not well formed (unbalanced braces, a cut-off
       control word) is shown as far as it can be read.
 
 7.3.  Reading, Exactly
@@ -964,8 +964,8 @@ Internet-Draft               .floppy Format                December 2026
       digits always fit in a signed 64-bit integer.
 
    *  A control symbol is a backslash and one other byte that is not a
-      letter, whatever it is; a backslash at the very end of the body is
-      ignored. \'hh with two hex digits (either case) is one
+      letter, whatever it is; a backslash at the very end of the README
+      is ignored. \'hh with two hex digits (either case) is one
       Windows-1252 character, whatever its value: \'0d is U+000D and
       \'09 is U+0009, not a line break or \tab. \' without two hex
       digits is passed over and shows nothing.  A backslash before a
@@ -973,7 +973,7 @@ Internet-Draft               .floppy Format                December 2026
       up, is an unknown control symbol.
 
    *  \binN is followed by N raw bytes, which are stepped over, in a
-      skipped group as anywhere else; N past the end of the body steps
+      skipped group as anywhere else; N past the end of the README steps
       to the end. \bin with no number, or with N of 0 or less, steps
       over nothing.
 
@@ -1019,10 +1019,10 @@ Internet-Draft               .floppy Format                December 2026
 
    *  A closing brace with nothing open is ignored.
 
-7.4.  Plain Text of a Body
+7.4.  Plain Text of a README
 
-   Tools that need the message as text MUST derive it as follows, so
-   that they agree:
+   Tools that need the README as text MUST derive it as follows, so that
+   they agree:
 
    *  The shown characters in order, with \tab as U+0009 and \line as
       U+000A.
@@ -1043,7 +1043,7 @@ Internet-Draft               .floppy Format                December 2026
       produce no separator, so text on either side of them runs
       together.
 
-   *  An empty body is the empty string.
+   *  An empty README is the empty string.
 
 7.5.  Writing
 
@@ -1074,7 +1074,7 @@ Internet-Draft               .floppy Format                December 2026
    with each CR LF and each lone CR turned into LF and the dropped
    characters gone.
 
-   The smallest body that says "hi" is:
+   The smallest README that says "hi" is:
 
    {\rtf1\ansi hi\par}
 
@@ -1086,11 +1086,11 @@ Internet-Draft               .floppy Format                December 2026
 
    The prefix is one line with no line break inside it, and it ends with
    the space after "\fs24".  Text ending in a line break therefore ends
-   with an empty paragraph; empty text is an empty body.  Writers need
+   with an empty paragraph; empty text is an empty README.  Writers need
    not match these bytes, only what they read as.
 
-   The RTF test vectors (Appendix A.2) hold bodies with the plain text
-   each must read as, and plain texts with the body the generating
+   The RTF test vectors (Appendix A.2) hold READMEs with the plain text
+   each must read as, and plain texts with the README the generating
    implementation writes for each.
 
 8.  Validity and Receiving
@@ -1107,7 +1107,7 @@ Internet-Draft               .floppy Format                December 2026
    the header checks (Section 4.1), the length of every record, every
    key (Section 3.2), the hopCount against the reader's ceiling, the
    inflation rules (Section 4.3), and every limit and rule of the volume
-   and body (Section 6.5, Section 7).  A file that fails any of these
+   and README (Section 6.5, Section 7).  A file that fails any of these
    while being read is malformed, and is refused before any signature or
    stamp is checked.  The ordered checks in Section 8.3 and Section 8.4
    apply to a file that parses; the order fixes which failure is
@@ -1447,9 +1447,9 @@ Internet-Draft               .floppy Format                December 2026
    A small DEFLATE stream can inflate to a very large output.  The state
    has fixed-size records and a volume with hard limits, so a reader
    knows the most it can need: the genesis, the hops up to its own
-   ceiling, one label record, and the largest volume (a 4-byte body
+   ceiling, one label record, and the largest volume (a 4-byte README
    length, a 2-byte count, 224 entries of at most 1 + 255 + 8 + 4 bytes,
-   and 1,474,560 bytes of body and data).  A reader bounds inflation by
+   and 1,474,560 bytes of README and data).  A reader bounds inflation
 
 
 
@@ -1458,16 +1458,16 @@ Whittington               Expires 10 June 2027                 [Page 26]
 Internet-Draft               .floppy Format                December 2026
 
 
-   that (Section 4.3) and refuses lengths beyond the limits as it reads
-   them, before allocating for them.  The format leaves the chain length
-   unbounded; the generating implementation refuses more than 100,000
-   hops.
+   by that (Section 4.3) and refuses lengths beyond the limits as it
+   reads them, before allocating for them.  The format leaves the chain
+   length unbounded; the generating implementation refuses more than
+   100,000 hops.
 
    Wrappers do not nest (Section 9.3), but a zip entry or armored text
    can still be large.  Readers can set their own ceiling on the size of
    a file taken out of a zip or decoded from armored text.
 
-11.8.  The Body Never Fetches or Runs Anything
+11.8.  The README Never Fetches or Runs Anything
 
    RTF can embed pictures and objects, refer to external files, and
    carry fields.  A reader of this format shows only the listed subset
@@ -1479,7 +1479,8 @@ Internet-Draft               .floppy Format                December 2026
 
    The exact reading rules (Section 7.3) exist so that every reader
    shows the same text for the same bytes; a reader that departs from
-   them can show a different message from the one another reader shows.
+   them can show a README differently from the way another reader shows
+   it.
 
 11.9.  Links
 
@@ -1505,7 +1506,6 @@ Internet-Draft               .floppy Format                December 2026
    *  names reserved on Windows (CON, PRN, AUX, NUL, COM1 to COM9, LPT1
       to LPT9, with or without an extension) and characters Windows does
       not allow in file names (":", "*", "?", '"', "<", ">", "|");
-
 
 
 
@@ -1607,10 +1607,10 @@ Internet-Draft               .floppy Format                December 2026
 
    Security considerations:
       See Section 11 of this document.  The format holds no executable
-      content.  A file may hold an RTF body; readers show a fixed subset
-      of it and never fetch or run anything it names.  A file may hold
-      attached files of any type, which are data to be handled by the
-      receiving system's own rules for such files.  Files are
+      content.  A file may hold an RTF README; readers show a fixed
+      subset of it and never fetch or run anything it names.  A file may
+      hold attached files of any type, which are data to be handled by
+      the receiving system's own rules for such files.  Files are
       compressed; readers bound decompression as described in
       Section 4.3.  Integrity and authenticity come from Ed25519
       signatures; confidentiality in transit comes from sealing with
@@ -1818,7 +1818,7 @@ A.1.  Disk Vectors
    label:  "setter", "setAt", "pixelsSha256" (SHA-256 of the 307,200
       pixel bytes) and "recordSha256" (SHA-256 of the whole record, the
       value a hop's labelHash holds);
-   volume:  "bytes" (the serialized volume), "sha256", "body" (its
+   volume:  "bytes" (the serialized volume), "sha256", "readme" (its
       bytes), "plainText" (Section 7.4) and "attachments", each with
       "name", "modified" and "data".
 
@@ -1864,7 +1864,8 @@ Internet-Draft               .floppy Format                December 2026
    |                            |          | first label and an empty |
    |                            |          | volume                   |
    +----------------------------+----------+--------------------------+
-   | written.floppy             | at rest  | a body and an attachment |
+   | written.floppy             | at rest  | a README and an          |
+   |                            |          | attachment               |
    +----------------------------+----------+--------------------------+
    | open-to-bob.floppy         | in       | a hop to bob, sent open  |
    |                            | transit, |                          |
@@ -1894,7 +1895,6 @@ Internet-Draft               .floppy Format                December 2026
    have no "state" and no other disk fields, only "file", "wraps" (the
    disk file they unwrap to) and "form" (how it is wrapped).  Each
    unwraps to the bytes of sealed-to-bob.floppy:
-
 
 
 
@@ -1975,20 +1975,20 @@ A.2.  RTF Vectors
    In rtf-vectors.json, "rtf" values are bytes, one per character
    (Latin-1).
 
-   "plainText" holds RTF bodies, each with "name", "rtf" and the "text"
+   "plainText" holds RTF READMEs, each with "name", "rtf" and the "text"
    (Section 7.4) it must read as.  They cover the reading rules of
    Section 7.3: paragraphs, skipped groups, \uN with \ucN and stand-ins,
    \*, \bin, links, Windows-1252, malformed input, and the rest.  A
-   reader is checked by reading each body to plain text and comparing it
-   with "text" exactly.
+   reader is checked by reading each README to plain text and comparing
+   it with "text" exactly.
 
    "fromText" holds plain texts, each with "name", "text" and the "rtf"
-   body the generating implementation writes for it (Section 7.5).
+   README the generating implementation writes for it (Section 7.5).
    These check a writer, by its output: a writer need not produce those
    bytes, but what it writes for "text" has to read back as "text" with
    each CR LF and each lone CR turned into LF (Section 7.5).  A reader
    never produces CR, so for a text that holds one, such as the vector
-   named "carriage returns", the body does not read back as "text"
+   named "carriage returns", the README does not read back as "text"
    itself.
 
 Appendix B.  Known Properties

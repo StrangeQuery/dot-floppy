@@ -67,13 +67,13 @@ func swiftAndTheCommandLineReadEachOthersDisks() throws {
     let cliKey = try PublicKey(text: try sh.floppy("whoami"))
     try sh.floppy("contact", "add", "mac", mac.publicKey.text)
 
-    // Swift makes a disk with a label, a styled message and two files, and sends it sealed.
+    // Swift makes a disk with a label, a styled README and two files, and sends it sealed.
     var disk = try Disk.mint(mac, labelPixels: labelPattern(9))
     let doc = RtfDocument(paragraphs: [
         RtfParagraph(alignment: .center, runs: [RtfRun(text: "From the Mac", bold: true, size: 32)]),
         RtfParagraph(runs: [RtfRun(text: "na\u{ef}ve \u{1F4BE} "), RtfRun(text: "link", link: "https://floppynet.org")]),
     ])
-    try disk.volume.setBody(Rtf.write(doc))
+    try disk.volume.setReadme(Rtf.write(doc))
     try disk.volume.put("hello.txt", data: Array("hello from Swift\n".utf8), modified: 1_700_000_000)
     try disk.volume.put("caf\u{e9}.bin", data: randomBytes(100_000), modified: 1_700_000_001)
     let sealed = try disk.send(mac, to: cliKey)
@@ -96,7 +96,7 @@ func swiftAndTheCommandLineReadEachOthersDisks() throws {
     #expect(report["disk_id"] as? String == disk.idHex)
     #expect(report["opened"] as? Bool == true)
     #expect((report["attachments"] as? [[String: Any]])?.compactMap { $0["name"] as? String } == ["caf\u{e9}.bin", "hello.txt"])
-    #expect((report["body"] as? [String: Any])?["text"] as? String == "From the Mac\nna\u{ef}ve \u{1F4BE} link")
+    #expect((report["readme"] as? [String: Any])?["text"] as? String == "From the Mac\nna\u{ef}ve \u{1F4BE} link")
 
     // The CLI changes it and sends it back as armored text; Swift receives it.
     try sh.floppy("write", "got.floppy", "--text", "Reply from C#")
@@ -104,7 +104,7 @@ func swiftAndTheCommandLineReadEachOthersDisks() throws {
     try sh.floppy("detach", "got.floppy", "hello.txt")
     try sh.floppy("send", "got.floppy", mac.publicKey.text, "--text", "--out", "back.txt")
     let back = try Disk.receive(try Wrappers.unwrap(try sh.read("back.txt")), as: mac)
-    #expect(back.volume.bodyText == "Reply from C#")
+    #expect(back.volume.readmeText == "Reply from C#")
     #expect(back.volume.attachments.map { Array($0.name.utf8) } == [Array("caf\u{e9}.bin".utf8)])
     #expect(back.custody().map(\.holder) == [mac.publicKey, cliKey, mac.publicKey])
     #expect(back.labelSetByCustodyIndex == 0 && back.label.pixels == labelPattern(9))

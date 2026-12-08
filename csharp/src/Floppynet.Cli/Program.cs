@@ -21,13 +21,13 @@ internal static class Cli
         A disk you hold
           floppy mint <disk> [--label <png> | --fill <rrggbb>]
           floppy info <disk>
-          floppy read <disk> [--rtf <out.rtf>]    the message, then what is attached
+          floppy read <disk> [--rtf <out.rtf>]    the README, then what is attached
           floppy write <disk> (--text <words> | --file <text file> | --rtf <rtf file> | --clear)
           floppy attach <disk> <file>... [--as <name>]
           floppy detach <disk> <name>...
           floppy save <disk> <name> [--out <path>] [--force]
           floppy extract <disk> <folder> [--force] copy every attachment out
-          floppy erase <disk>                     message and attachments; label and history stay
+          floppy erase <disk>                     README and attachments; label and history stay
           floppy label set <disk> (--png <file> | --fill <rrggbb>)
           floppy label get <disk> <out.png>
           floppy label template <out.png>
@@ -224,13 +224,13 @@ internal static class Cli
         var volume = LoadReadable(a[0]).Disk.Volume;
         if (a.Value("--rtf") is { } rtfOut)
         {
-            File.WriteAllBytes(rtfOut, volume.Body.ToArray());
-            Console.WriteLine($"{rtfOut} ({volume.Body.Length:N0} bytes)");
+            File.WriteAllBytes(rtfOut, volume.Readme.ToArray());
+            Console.WriteLine($"{rtfOut} ({volume.Readme.Length:N0} bytes)");
             return ExitOk;
         }
-        if (volume.Body.Length > 0)
+        if (volume.Readme.Length > 0)
         {
-            Console.WriteLine(volume.BodyText);
+            Console.WriteLine(volume.ReadmeText);
             Console.WriteLine();
         }
         foreach (var e in volume.Entries)
@@ -246,10 +246,10 @@ internal static class Cli
         int given = new[] { a.Has("--clear"), a.Value("--text") is not null, a.Value("--file") is not null, a.Value("--rtf") is not null }.Count(x => x);
         if (given != 1) throw new UsageError("Give exactly one of --text, --file, --rtf or --clear.");
         var disk = LoadMine(a[0]);
-        if (a.Has("--clear")) disk.Volume.SetBody(ReadOnlySpan<byte>.Empty);
-        else if (a.Value("--text") is { } words) disk.Volume.SetBodyText(words);
-        else if (a.Value("--file") is { } textFile) disk.Volume.SetBodyText(File.ReadAllText(textFile));
-        else disk.Volume.SetBody(File.ReadAllBytes(a.Value("--rtf")!));
+        if (a.Has("--clear")) disk.Volume.SetReadme(ReadOnlySpan<byte>.Empty);
+        else if (a.Value("--text") is { } words) disk.Volume.SetReadmeText(words);
+        else if (a.Value("--file") is { } textFile) disk.Volume.SetReadmeText(File.ReadAllText(textFile));
+        else disk.Volume.SetReadme(File.ReadAllBytes(a.Value("--rtf")!));
         WriteAtomic(a[0], DiskFile.Save(disk));
         Console.WriteLine(Summary(disk.Volume));
         return ExitOk;
@@ -337,7 +337,7 @@ internal static class Cli
         var disk = LoadMine(a[0]);
         disk.Volume.Clear();
         WriteAtomic(a[0], DiskFile.Save(disk));
-        Console.WriteLine("Erased: no message, nothing attached. The label and the history stay.");
+        Console.WriteLine("Erased: no README, nothing attached. The label and the history stay.");
         return ExitOk;
     }
 
@@ -455,7 +455,7 @@ internal static class Cli
     }
 
     /// <summary>
-    /// Takes in a disk sent to this identity (or the one in --as), adds one line to its message, and sends it straight
+    /// Takes in a disk sent to this identity (or the one in --as), adds one line to its README, and sends it straight
     /// back to whoever sent it: their key is on the outside. Disks from strangers are answered too. No copy is kept.
     /// </summary>
     private static int Reply(string[] args)
@@ -472,7 +472,7 @@ internal static class Cli
 
         var disk = Disk.Receive(file, me, new VerifyOptions { Stamps = StampCheck.Latest });
         var line = a.Value("--line") ?? $"Got it on {DateTime.Now.ToString("d MMM yyyy 'at' HH:mm", CultureInfo.InvariantCulture)} and sent it back.";
-        disk.Volume.SetBody(AddLine(disk.Volume.Body.Span, line));
+        disk.Volume.SetReadme(AddLine(disk.Volume.Readme.Span, line));
 
         var target = TransitName(RestName(a[0], disk), Home.Contacts().Any(c => c.Value.Equals(hop.From)) ? Home.Name(hop.From) : hop.From.ToString()[Format.PublicKeyPrefix.Length..][..8]);
         if (File.Exists(target)) throw new UserError($"{target} already exists.");
@@ -485,13 +485,13 @@ internal static class Cli
         return ExitOk;
     }
 
-    /// <summary>A message with one more line at the end. A styled message keeps its styling; the line is plain.</summary>
-    private static byte[] AddLine(ReadOnlySpan<byte> body, string line)
+    /// <summary>A README with one more line at the end. A styled README keeps its styling; the line is plain.</summary>
+    private static byte[] AddLine(ReadOnlySpan<byte> readme, string line)
     {
-        if (body.IsEmpty) return Rtf.FromPlainText(line);
-        var rtf = System.Text.Encoding.Latin1.GetString(body);
+        if (readme.IsEmpty) return Rtf.FromPlainText(line);
+        var rtf = System.Text.Encoding.Latin1.GetString(readme);
         int close = rtf.LastIndexOf('}');
-        if (close < 0) return Rtf.FromPlainText(Rtf.ToPlainText(body) + "\n" + line);
+        if (close < 0) return Rtf.FromPlainText(Rtf.ToPlainText(readme) + "\n" + line);
         var added = new System.Text.StringBuilder();
         if (!rtf[..close].TrimEnd().EndsWith("\\par", StringComparison.Ordinal)) added.Append("\\par\n");
         added.Append("\\pard\\plain ");
@@ -661,8 +661,8 @@ internal static class Cli
     private static string Summary(Volume volume)
     {
         string N(int n) => n.ToString("N0", CultureInfo.InvariantCulture);
-        string message = volume.Body.Length == 0 ? "No message" : $"A message of {N(volume.Body.Length)} bytes";
-        return $"{message}, {volume.Count} {(volume.Count == 1 ? "attachment" : "attachments")}, {N(volume.UsedBytes)} bytes used, {N(volume.FreeBytes)} free.";
+        string readme = volume.Readme.Length == 0 ? "No README" : $"A README of {N(volume.Readme.Length)} bytes";
+        return $"{readme}, {volume.Count} {(volume.Count == 1 ? "attachment" : "attachments")}, {N(volume.UsedBytes)} bytes used, {N(volume.FreeBytes)} free.";
     }
 
     private static string Changes(CustodyEntry entry)

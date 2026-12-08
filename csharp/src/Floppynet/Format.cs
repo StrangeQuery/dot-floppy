@@ -30,13 +30,13 @@ public static class Format
     public const byte FlagSealed = 0x02;
 
     // ---- contents -------------------------------------------------------------
-    /// <summary>What a disk can hold: the message body plus the attachments' data. Names and timestamps are not counted.</summary>
+    /// <summary>What a disk can hold: the README plus the attachments' data. Names and timestamps are not counted.</summary>
     public const int ContentCapBytes = 1_474_560;
     public const int MaxEntries = 224;
     public const int MaxNameBytes = 255;
-    /// <summary>Largest possible serialized volume: body length, count, 224 full-length names, and a full disk of data.</summary>
+    /// <summary>Largest possible serialized volume: README length, count, 224 full-length names, and a full disk of data.</summary>
     public const int MaxVolumeBytes = 4 + 2 + MaxEntries * (1 + MaxNameBytes + 8 + 4) + ContentCapBytes;
-    /// <summary>A body that is not empty starts with these bytes.</summary>
+    /// <summary>A README that is not empty starts with these bytes.</summary>
     public static ReadOnlySpan<byte> RtfSignature => "{\\rtf1"u8;
 
     // ---- label ----------------------------------------------------------------

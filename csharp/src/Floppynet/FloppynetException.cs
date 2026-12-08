@@ -26,8 +26,8 @@ public enum DiskError
     DiskFull,
     TooManyFiles,
     BadName,
-    /// <summary>A message body that is not empty and is not RTF.</summary>
-    BadBody,
+    /// <summary>A README that is not empty and is not RTF.</summary>
+    BadReadme,
 }
 
 public sealed class FloppynetException : Exception

@@ -42,7 +42,7 @@ as carol contact add alice "$alice_key" >/dev/null     # carol does not know bob
 typo="x"; [ "${bob_key:30:1}" = x ] && typo="y"     # always a different character
 must_fail "typo" alice contact add oops "${bob_key:0:30}${typo}${bob_key:31}"
 
-step "Alice makes a disk, labels it, writes a message and attaches a file"
+step "Alice makes a disk, labels it, writes a README and attaches a file"
 as alice mint taxes.floppy --fill c0392b >/dev/null
 must_fail "already exists" alice mint taxes.floppy
 as alice label template template.png >/dev/null
@@ -52,14 +52,14 @@ as alice label get taxes.floppy back.png >/dev/null
 ok "a PNG label round-trips byte for byte"
 printf 'hello\n' > "$work/alice/hello.txt"
 as alice attach taxes.floppy hello.txt >/dev/null
-out="$(as alice read taxes.floppy)"; has "hello.txt" "$out"; has "No message, 1 attachment, 6 bytes used, 1,474,554 free" "$out"
-ok "read, before there is a message: $(tail -1 <<<"$out")"
+out="$(as alice read taxes.floppy)"; has "hello.txt" "$out"; has "No README, 1 attachment, 6 bytes used, 1,474,554 free" "$out"
+ok "read, before there is a README: $(tail -1 <<<"$out")"
 as alice write taxes.floppy --text "Bob, the figures are attached." >/dev/null
-out="$(as alice read taxes.floppy)"; has "Bob, the figures are attached." "$out"; has "hello.txt" "$out"; has "A message of " "$out"; has "1 attachment," "$out"
-ok "read shows the message, then what is attached"
+out="$(as alice read taxes.floppy)"; has "Bob, the figures are attached." "$out"; has "hello.txt" "$out"; has "A README of " "$out"; has "1 attachment," "$out"
+ok "read shows the README, then what is attached"
 free="$(sed -n 's/.* \([0-9,]*\) free\..*/\1/p' <<<"$out" | tr -d ,)"
-[ "$free" -gt 1474000 ] && [ "$free" -lt 1474554 ] || die "the message should count against the disk: $free free"
-ok "the message counts against the disk: $free bytes free"
+[ "$free" -gt 1474000 ] && [ "$free" -lt 1474554 ] || die "the README should count against the disk: $free free"
+ok "the README counts against the disk: $free bytes free"
 mkdir -p "$work/alice/a-folder"
 must_fail "no folders" alice attach taxes.floppy a-folder
 must_fail "no folders" alice attach taxes.floppy hello.txt --as docs/hello.txt
@@ -68,7 +68,7 @@ must_fail "RTF" alice write taxes.floppy --rtf not.rtf
 out="$(as alice info taxes.floppy)"; has "Holder     you" "$out"; has "0 hops" "$out"
 ok "info says alice holds it"
 
-step "The 1.44MB limit covers the message and the attachments, and it is exact"
+step "The 1.44MB limit covers the README and the attachments, and it is exact"
 head -c "$free" /dev/urandom > "$work/files/fills-it.bin"
 head -c "$((free + 1))" /dev/urandom > "$work/files/one-too-many.bin"
 must_fail "1 bytes too big" alice attach taxes.floppy "$work/files/one-too-many.bin"
@@ -86,8 +86,8 @@ out="$(as alice send taxes.floppy bob 2>/dev/null)"; has "sealed to bob" "$out";
 ok "the disk is gone from alice's folder"
 sent="$work/alice/taxes.to-bob.floppy"; [ -f "$sent" ] || die "no transit file"
 if grep -qa "hello.txt" "$sent"; then die "file name visible in a sealed disk"; fi
-if grep -qa "figures" "$sent"; then die "message visible in a sealed disk"; fi
-ok "the sealed file shows no file names and none of the message"
+if grep -qa "figures" "$sent"; then die "README visible in a sealed disk"; fi
+ok "the sealed file shows no file names and none of the README"
 cp "$sent" "$work/carol/intercepted.floppy"
 out="$(as carol info intercepted.floppy)"; has "in transit, sealed" "$out"; has "Signature  valid" "$out"; has "Stamp      valid" "$out"
 ok "a bystander sees who, to whom, and that it is stamped"
@@ -112,12 +112,12 @@ PY
 if as bob receive readdressed.floppy >/dev/null 2>&1; then die "a re-addressed envelope was accepted"; fi
 ok "refused: a changed recipient"
 
-step "Bob receives it, reads it, writes his own message, attaches a file, and passes it on open"
+step "Bob receives it, reads it, writes his own README, attaches a file, and passes it on open"
 mv "$sent" "$work/bob/"
 out="$(as bob receive taxes.to-bob.floppy)"; has "from alice" "$out"; has "yours now" "$out"
 { [ ! -e "$work/bob/taxes.to-bob.floppy" ] && [ -f "$work/bob/taxes.floppy" ]; } || die "envelope consumed, disk in bob's folder"
 ok "envelope consumed, disk in bob's folder"
-out="$(as bob read taxes.floppy)"; has "Bob, the figures are attached." "$out"; ok "the message came through"
+out="$(as bob read taxes.floppy)"; has "Bob, the figures are attached." "$out"; ok "the README came through"
 as bob save taxes.floppy hello.txt >/dev/null
 { cmp -s "$work/bob/hello.txt" "$work/alice/hello.txt"; } || die "hello.txt came through intact"
 ok "hello.txt came through intact"
@@ -127,8 +127,8 @@ printf 'Carol \xe2\x80\x94 passing this on.\n{Braces} and a back\\slash survive.
 as bob write taxes.floppy --file reply.txt >/dev/null
 out="$(as bob read taxes.floppy)"
 has "passing this on." "$out"; grep -qF '{Braces} and a back\slash survive.' <<<"$out" || die "braces and a backslash survive: $out"; has "goodbye.txt" "$out"; has "2 attachments" "$out"
-if grep -q "figures" <<<"$out"; then die "the old message should be gone"; fi
-ok "a new message replaces the old one; attachments are one flat list"
+if grep -q "figures" <<<"$out"; then die "the old README should be gone"; fi
+ok "a new README replaces the old one; attachments are one flat list"
 out="$(as bob send taxes.floppy carol --open 2>/dev/null)"; has "readable by anyone" "$out"
 open="$work/bob/taxes.to-carol.floppy"
 cp "$open" "$work/alice/seen.floppy"
@@ -149,16 +149,16 @@ out="$(as carol verify taxes.floppy)"; has "OK. Disk" "$out"; ok "full verificat
 as carol extract taxes.floppy out >/dev/null
 { cmp -s "$work/carol/out/goodbye.txt" "$work/bob/goodbye.txt" && cmp -s "$work/carol/out/hello.txt" "$work/alice/hello.txt"; } || die "extract copies every attachment out"
 ok "extract copies every attachment out"
-as carol read taxes.floppy --rtf message.rtf >/dev/null
-[ "$(head -c 6 "$work/carol/message.rtf")" = '{\rtf1' ] || die "the message is stored as RTF"
+as carol read taxes.floppy --rtf readme.rtf >/dev/null
+[ "$(head -c 6 "$work/carol/readme.rtf")" = '{\rtf1' ] || die "the README is stored as RTF"
 as carol write taxes.floppy --clear >/dev/null
-out="$(as carol read taxes.floppy)"; has "No message, 2 attachments" "$out"
-as carol write taxes.floppy --rtf message.rtf >/dev/null
+out="$(as carol read taxes.floppy)"; has "No README, 2 attachments" "$out"
+as carol write taxes.floppy --rtf readme.rtf >/dev/null
 out="$(as carol read taxes.floppy)"; has "passing this on." "$out"
-ok "the message comes out as an RTF file and goes back in as one"
+ok "the README comes out as an RTF file and goes back in as one"
 as carol erase taxes.floppy >/dev/null
-out="$(as carol info taxes.floppy)"; has "No message, 0 attachments" "$out"; has "set by alice, untouched for 2 hops" "$out"
-ok "erasing wipes the message and attachments and leaves the label and history"
+out="$(as carol info taxes.floppy)"; has "No README, 0 attachments" "$out"; has "set by alice, untouched for 2 hops" "$out"
+ok "erasing wipes the README and attachments and leaves the label and history"
 
 step "Only the holder can change a disk or pass it on"
 cp "$work/carol/taxes.floppy" "$work/bob/copy-of-carols.floppy"

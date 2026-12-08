@@ -1,6 +1,6 @@
 import Foundation
 
-/// A message body as a reader shows it: paragraphs of styled runs. Everything else in the RTF is skipped.
+/// A README as a reader shows it: paragraphs of styled runs. Everything else in the RTF is skipped.
 public struct RtfDocument: Sendable, Equatable {
     public var paragraphs: [RtfParagraph]
     public init(paragraphs: [RtfParagraph] = []) { self.paragraphs = paragraphs }
@@ -55,7 +55,7 @@ public struct RtfColor: Sendable, Hashable {
     }
 }
 
-/// Reading and writing message bodies by the rules in the spec (section 7, "The Body", and 7.3, "Reading, Exactly").
+/// Reading and writing READMEs by the rules in the spec (section 7, "The README", and 7.3, "Reading, Exactly").
 public enum Rtf {
     public static let defaultSize = 24
 
@@ -113,7 +113,7 @@ public enum Rtf {
 
     private struct Run { var units: [UInt16]; var style: Style }
 
-    /// Reads a body into paragraphs of styled runs. Never throws: a body that is cut off or malformed is read as far as it goes.
+    /// Reads a README into paragraphs of styled runs. Never throws: RTF that is cut off or malformed is read as far as it goes.
     public static func parse(_ rtf: [UInt8]) -> RtfDocument {
         var paragraphs: [(RtfAlignment, [Run])] = []
         var runs: [Run] = []
@@ -352,7 +352,7 @@ public enum Rtf {
 
     private static let head = "{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1{\\fonttbl{\\f0\\fswiss Helvetica;}}"
 
-    /// Plain text as a body. Empty text gives an empty body.
+    /// Plain text as a README. Empty text gives an empty README.
     public static func fromPlainText(_ text: String) -> [UInt8] {
         if text.isEmpty { return [] }
         var out = head + "\\pard\\f0\\fs24 "
@@ -362,7 +362,7 @@ public enum Rtf {
         return Array((out + "}").utf8)
     }
 
-    /// Paragraphs of styled runs as a body, using only the styling readers show. Nothing to say gives an empty body.
+    /// Paragraphs of styled runs as a README, using only the styling readers show. Nothing to say gives an empty README.
     public static func write(_ document: RtfDocument) -> [UInt8] {
         guard document.paragraphs.contains(where: { $0.runs.contains { !$0.text.isEmpty } }) else { return [] }
         var colors: [RtfColor] = []
@@ -383,11 +383,11 @@ public enum Rtf {
                 if r.strike { words += "\\strike" }
                 if r.size != defaultSize && (2...400).contains(r.size) { words += "\\fs\(r.size)" }
                 if let c = r.color, let index = colors.firstIndex(of: c) { words += "\\cf\(index + 1)" }
-                let body = words.isEmpty ? escape(r.text) : "{\(words) \(escape(r.text))}"
+                let inner = words.isEmpty ? escape(r.text) : "{\(words) \(escape(r.text))}"
                 if let link = r.link, isSafeLink(link) {
-                    out += "{\\field{\\*\\fldinst HYPERLINK \"\(link)\"}{\\fldrslt \(body)}}"
+                    out += "{\\field{\\*\\fldinst HYPERLINK \"\(link)\"}{\\fldrslt \(inner)}}"
                 } else {
-                    out += body
+                    out += inner
                 }
             }
             out += "\\par\n"

@@ -74,15 +74,15 @@ def main():
         files = {"hello.txt": b"hello\n", "写真 東京 2026.bin": os.urandom(50_000)}
         for name, data in files.items():
             (work / "alice" / name).write_bytes(data)
-        message = "Bob \u2014 the figures are attached.\n\n\tTabs, {braces}, a back\\slash and \U0001F4BE all survive.\nLast line."
-        (work / "alice" / "message.txt").write_text(message, encoding="utf-8")
+        text = "Bob \u2014 the figures are attached.\n\n\tTabs, {braces}, a back\\slash and \U0001F4BE all survive.\nLast line."
+        (work / "alice" / "readme.txt").write_text(text, encoding="utf-8")
 
         print("\n== A disk at rest, written by C#, read by Python")
         floppy("alice", "mint", "d.floppy", "--fill", "c0392b")
         floppy("alice", "attach", "d.floppy", *files)
-        floppy("alice", "write", "d.floppy", "--file", "message.txt")
-        floppy("alice", "read", "d.floppy", "--rtf", "message.rtf")
-        body = (work / "alice" / "message.rtf").read_bytes()
+        floppy("alice", "write", "d.floppy", "--file", "readme.txt")
+        floppy("alice", "read", "d.floppy", "--rtf", "readme.rtf")
+        readme = (work / "alice" / "readme.rtf").read_bytes()
         info = floppy("alice", "info", "d.floppy")
         got = read(work / "alice" / "d.floppy")
         expect(got["state"] == "at rest" and got["opened"], "state is at rest")
@@ -91,11 +91,11 @@ def main():
         expect({e["name"]: e["sha256"] for e in got["attachments"]} ==
                {name: hashlib.sha256(data).hexdigest() for name, data in files.items()},
                "same attachments, byte for byte, including a UTF-8 name")
-        expect(got["body"]["sha256"] == hashlib.sha256(body).hexdigest() and body.startswith(b"{\\rtf1"),
-               "same message body, byte for byte, and it is RTF")
-        expect(got["body"]["text"] == message, "Python reads the RTF C# wrote back to the same text")
-        expect(floppy("alice", "read", "d.floppy").startswith(message.rstrip("\n")), "and so does C#")
-        expect(got["used_bytes"] == len(body) + sum(len(d) for d in files.values()), "same byte count: message plus attachments")
+        expect(got["readme"]["sha256"] == hashlib.sha256(readme).hexdigest() and readme.startswith(b"{\\rtf1"),
+               "same README, byte for byte, and it is RTF")
+        expect(got["readme"]["text"] == text, "Python reads the RTF C# wrote back to the same text")
+        expect(floppy("alice", "read", "d.floppy").startswith(text.rstrip("\n")), "and so does C#")
+        expect(got["used_bytes"] == len(readme) + sum(len(d) for d in files.values()), "same byte count: README plus attachments")
         expect(got["label"]["pixels_sha256"] == hashlib.sha256(bytes([0xC0, 0x39, 0x2B]) * (320 * 320)).hexdigest(),
                "same label pixels")
 
@@ -110,7 +110,7 @@ def main():
         inside = read(sealed, key=work / "bob" / "home" / "key")
         expect(inside["opened"], "bob's key opens it: Ed25519 to X25519, HKDF and ChaCha20-Poly1305 all agree")
         expect(inside["disk_id"] == got["disk_id"] and inside["holder"] == bob, "same disk, now bob's")
-        expect(inside["attachments"] == got["attachments"] and inside["body"] == got["body"], "same contents inside")
+        expect(inside["attachments"] == got["attachments"] and inside["readme"] == got["readme"], "same contents inside")
         expect(read(sealed, key=work / "alice" / "home" / "key", expect_ok=False) is None, "the sender's key does not open it")
 
         raw = bytearray(sealed.read_bytes())
@@ -131,8 +131,8 @@ def main():
         expect(opened["custody"] == [alice, bob, alice], "same custody chain: alice, bob, alice")
         expect(opened["label"]["setter"] == bob and opened["label"]["set_by_custody_index"] == 1,
                "label attributed to bob, under the hop that brought it to him")
-        expect([e["name"] for e in opened["attachments"]] == ["写真 東京 2026.bin"] and opened["body"]["text"] == "Sending it back.",
-               "bob's changes to the contents are there: one attachment gone, a new message")
+        expect([e["name"] for e in opened["attachments"]] == ["写真 東京 2026.bin"] and opened["readme"]["text"] == "Sending it back.",
+               "bob's changes to the contents are there: one attachment gone, a new README")
 
         os.replace(work / "bob" / "d.to-alice.floppy", work / "alice" / "d.to-alice.floppy")
         floppy("alice", "receive", "d.to-alice.floppy")

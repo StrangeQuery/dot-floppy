@@ -169,27 +169,27 @@ Check.Run("attachments go on, come off, and get replaced", () =>
     Check.Bytes(new byte[6], v.Serialize(), "an empty disk is six zero bytes");
 });
 
-Check.Run("the message is set, replaced and cleared, and counts against the disk", () =>
+Check.Run("the README is set, replaced and cleared, and counts against the disk", () =>
 {
     var v = new Volume();
-    v.SetBodyText("hello");
-    Check.Equal("hello", v.BodyText);
-    Check.True(Rtf.IsRtf(v.Body.Span), "stored as RTF");
-    Check.Equal(v.Body.Length, v.UsedBytes, "the body is counted");
+    v.SetReadmeText("hello");
+    Check.Equal("hello", v.ReadmeText);
+    Check.True(Rtf.IsRtf(v.Readme.Span), "stored as RTF");
+    Check.Equal(v.Readme.Length, v.UsedBytes, "the README is counted");
     v.Put("a.txt", Text("12345"), t0);
     int withBoth = v.UsedBytes;
-    Check.Equal(v.Body.Length + 5, withBoth);
-    v.SetBody(Text(@"{\rtf1\ansi replaced\par}"));
-    Check.Equal("replaced", v.BodyText);
-    Check.Equal(v.Body.Length + 5, v.UsedBytes, "replacing frees the old body first");
-    v.SetBody(ReadOnlySpan<byte>.Empty);
+    Check.Equal(v.Readme.Length + 5, withBoth);
+    v.SetReadme(Text(@"{\rtf1\ansi replaced\par}"));
+    Check.Equal("replaced", v.ReadmeText);
+    Check.Equal(v.Readme.Length + 5, v.UsedBytes, "replacing frees the old README first");
+    v.SetReadme(ReadOnlySpan<byte>.Empty);
     Check.Equal(5, v.UsedBytes);
-    Check.Equal("", v.BodyText);
-    Check.Throws(DiskError.BadBody, () => v.SetBody(Text("just some words")));
-    Check.Throws(DiskError.BadBody, () => v.SetBody(Text("<html>")));
-    v.SetBodyText("again");
+    Check.Equal("", v.ReadmeText);
+    Check.Throws(DiskError.BadReadme, () => v.SetReadme(Text("just some words")));
+    Check.Throws(DiskError.BadReadme, () => v.SetReadme(Text("<html>")));
+    v.SetReadmeText("again");
     v.Clear();
-    Check.True(v.IsEmpty, "erasing takes the message too");
+    Check.True(v.IsEmpty, "erasing takes the README too");
 });
 
 Check.Run("exactly 1,474,560 bytes fit; one more does not", () =>
@@ -199,26 +199,26 @@ Check.Run("exactly 1,474,560 bytes fit; one more does not", () =>
     Check.Equal(0, v.FreeBytes);
     Check.Throws(DiskError.DiskFull, () => v.Put("one-more.bin", new byte[1], t0));
     Check.Throws(DiskError.DiskFull, () => v.Put("full.bin", new byte[1_474_561], t0));
-    Check.Throws(DiskError.DiskFull, () => v.SetBodyText("x"));
+    Check.Throws(DiskError.DiskFull, () => v.SetReadmeText("x"));
     v.Put("empty.txt", ReadOnlySpan<byte>.Empty, t0); // zero bytes still fits
     v.Put("full.bin", new byte[1_474_559], t0);       // replacing frees the old copy first
     v.Put("one-more.bin", new byte[1], t0);
     Check.Equal(0, v.FreeBytes);
 
-    // the message and the attachments share the one limit
+    // the README and the attachments share the one limit
     var w = new Volume();
-    var body = Text(@"{\rtf1 " + new string('m', 1000) + "}");
-    w.SetBody(body);
-    w.Put("rest.bin", new byte[1_474_560 - body.Length], t0);
+    var readme = Text(@"{\rtf1 " + new string('m', 1000) + "}");
+    w.SetReadme(readme);
+    w.Put("rest.bin", new byte[1_474_560 - readme.Length], t0);
     Check.Equal(0, w.FreeBytes);
-    Check.Throws(DiskError.DiskFull, () => w.SetBody(Text(@"{\rtf1 " + new string('m', 1001) + "}")));
-    w.SetBody(Text(@"{\rtf1 " + new string('m', 999) + "}"));
+    Check.Throws(DiskError.DiskFull, () => w.SetReadme(Text(@"{\rtf1 " + new string('m', 1001) + "}")));
+    w.SetReadme(Text(@"{\rtf1 " + new string('m', 999) + "}"));
     Check.Equal(1, w.FreeBytes);
     var whole = new byte[1_474_560];
     Text(@"{\rtf1").CopyTo(whole, 0);
-    var onlyBody = new Volume();
-    onlyBody.SetBody(whole); // a message alone can fill the disk
-    Check.Equal(0, onlyBody.FreeBytes);
+    var onlyReadme = new Volume();
+    onlyReadme.SetReadme(whole); // a README alone can fill the disk
+    Check.Equal(0, onlyReadme.FreeBytes);
 });
 
 Check.Run("names are free: a full disk with 224 maximum-length names", () =>
@@ -264,18 +264,18 @@ Check.Run("serialization is canonical: order of adding does not matter", () =>
 {
     var names = new[] { "b.txt", "a.txt", "Z.txt", "é.txt", "\U0001F4BE.txt", "�.txt" };
     var one = new Volume();
-    one.SetBodyText("same message");
+    one.SetReadmeText("same README");
     foreach (var n in names) one.Put(n, Text(n), t0);
     var two = new Volume();
     foreach (var n in names.Reverse()) two.Put(n, Text(n), t0);
-    two.SetBodyText("same message");
+    two.SetReadmeText("same README");
     Check.Bytes(one.Serialize(), two.Serialize());
     var order = one.Entries.Select(e => e.Name).ToArray();
     // UTF-8 byte order, which puts U+FFFD before U+1F4BE (UTF-16 order would not)
     Check.True(Array.IndexOf(order, "�.txt") < Array.IndexOf(order, "\U0001F4BE.txt"), "UTF-8 byte order");
     var parsed = Volume.Parse(one.Serialize());
     Check.Bytes(one.Serialize(), parsed.Serialize(), "round trip");
-    Check.Equal("same message", parsed.BodyText);
+    Check.Equal("same README", parsed.ReadmeText);
 });
 
 Check.Run("a reader rejects volumes a writer could never produce", () =>
@@ -290,8 +290,8 @@ Check.Run("a reader rejects volumes a writer could never produce", () =>
         e.AddRange(data ?? new byte[length]);
         return e.ToArray();
     }
-    byte[] VolB(byte[] body, int count, params byte[][] entries) =>
-        BitConverter.GetBytes((uint)body.Length).Concat(body).Concat(BitConverter.GetBytes((ushort)count)).Concat(entries.SelectMany(x => x)).ToArray();
+    byte[] VolB(byte[] readme, int count, params byte[][] entries) =>
+        BitConverter.GetBytes((uint)readme.Length).Concat(readme).Concat(BitConverter.GetBytes((ushort)count)).Concat(entries.SelectMany(x => x)).ToArray();
     byte[] Vol(int count, params byte[][] entries) => VolB(Array.Empty<byte>(), count, entries);
 
     Volume.Parse(Vol(2, Entry("a", 1), Entry("b", 1)));                                                   // the shape itself is right
@@ -304,15 +304,15 @@ Check.Run("a reader rejects volumes a writer could never produce", () =>
     Check.Throws(DiskError.Malformed, () => Volume.Parse(Vol(1, Entry("a", 1)).Append((byte)0).ToArray())); // trailing byte
     Check.Throws(DiskError.Malformed, () => Volume.Parse(Vol(1, Entry("a", 5, new byte[2]))));            // data cut short
     Check.Throws(DiskError.Malformed, () => Volume.Parse(Vol(1, new byte[] { 2, 0xC3, 0x28, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }))); // bad UTF-8
-    Check.Throws(DiskError.Malformed, () => Volume.Parse(VolB(Text("not rtf"), 0)));                      // body is not RTF
-    Check.Throws(DiskError.Malformed, () => Volume.Parse(new byte[] { 9, 0, 0, 0, (byte)'{', (byte)'\\', (byte)'r' })); // body cut short
-    Check.Throws(DiskError.Malformed, () => Volume.Parse(new byte[] { 0x01, 0x80, 0x16, 0x00 }));          // body longer than a disk: stop at the length
+    Check.Throws(DiskError.Malformed, () => Volume.Parse(VolB(Text("not rtf"), 0)));                      // README is not RTF
+    Check.Throws(DiskError.Malformed, () => Volume.Parse(new byte[] { 9, 0, 0, 0, (byte)'{', (byte)'\\', (byte)'r' })); // README cut short
+    Check.Throws(DiskError.Malformed, () => Volume.Parse(new byte[] { 0x01, 0x80, 0x16, 0x00 }));          // README longer than a disk: stop at the length
     Check.Throws(DiskError.Malformed, () => Volume.Parse(new byte[5]));                                   // no count
     // over the cap: the reader must stop at the length that crosses it, before reading that data
     var big = Vol(2, Entry("a", 1_474_560), new byte[] { 1, (byte)'b', 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0 });
     Check.Throws(DiskError.Malformed, () => Volume.Parse(big));
-    var bodyAndFile = VolB(Text(@"{\rtf1 x}"), 1, new byte[] { 1, (byte)'a', 0, 0, 0, 0, 0, 0, 0, 0 }.Concat(BitConverter.GetBytes((uint)(1_474_560 - 8))).ToArray());
-    Check.Throws(DiskError.Malformed, () => Volume.Parse(bodyAndFile));
+    var readmeAndFile = VolB(Text(@"{\rtf1 x}"), 1, new byte[] { 1, (byte)'a', 0, 0, 0, 0, 0, 0, 0, 0 }.Concat(BitConverter.GetBytes((uint)(1_474_560 - 8))).ToArray());
+    Check.Throws(DiskError.Malformed, () => Volume.Parse(readmeAndFile));
 });
 
 Check.Run("RTF is read as plain text by the shared vectors", () =>
@@ -338,7 +338,7 @@ Check.Run("plain text is written as RTF by the shared vectors, and reads back", 
         Check.Equal(v.GetProperty("rtf").GetString()!, System.Text.Encoding.Latin1.GetString(rtf), v.GetProperty("name").GetString()!);
         Check.Equal(text.Replace("\r\n", "\n").Replace('\r', '\n'), Rtf.ToPlainText(rtf), "reads back");
     }
-    Check.Equal(0, Rtf.FromPlainText("").Length, "no text, no body");
+    Check.Equal(0, Rtf.FromPlainText("").Length, "no text, no README");
 });
 
 Check.Run("reading RTF never throws, whatever the bytes", () =>
@@ -399,7 +399,7 @@ Disk FirstTrip(out byte[] file, bool sealedUp = true)
 {
     var disk = Disk.Mint(alice, Solid(200, 30, 30), t0);
     disk.Volume.Put("hello.txt", Text("hello"), t0);
-    disk.Volume.SetBodyText("Bob,\nthe file is attached.\n- Alice");
+    disk.Volume.SetReadmeText("Bob,\nthe file is attached.\n- Alice");
     file = disk.Send(alice, bob.Public, new SendOptions { Stamp = cheap, Sealed = sealedUp, Now = t0.AddMinutes(1) });
     return disk;
 }
@@ -425,11 +425,11 @@ Check.Run("alice to bob to carol and back, with history to show for it", () =>
     Check.True(atBob.Holder.Equals(bob.Public), "bob holds it");
     Check.Equal(1, atBob.Chain.Count);
     Check.Bytes(Text("hello"), atBob.Volume.Find("hello.txt")!.Data.Span);
-    Check.Equal("Bob,\nthe file is attached.\n- Alice", atBob.Volume.BodyText, "the message arrives");
+    Check.Equal("Bob,\nthe file is attached.\n- Alice", atBob.Volume.ReadmeText, "the README arrives");
     Check.Bytes(Solid(200, 30, 30), atBob.Label.Pixels, "label arrived");
 
     atBob.Volume.Put("goodbye.txt", Text("goodbye"), t0.AddMinutes(2));
-    atBob.Volume.SetBodyText("Carol, passing this on.");
+    atBob.Volume.SetReadmeText("Carol, passing this on.");
     var toCarol = atBob.Send(bob, carol.Public, new SendOptions { Stamp = cheap, Sealed = false, Now = t0.AddMinutes(3) });
     var atCarol = Disk.Receive(toCarol, carol, verify);
     Check.Equal(2, atCarol.Chain.Count);
@@ -456,7 +456,7 @@ Check.Run("alice to bob to carol and back, with history to show for it", () =>
     Check.Equal<bool?>(true, custody[3].SenderChangedLabel, "carol relabelled it");
     Check.Equal(2, home.LabelSetByCustodyIndex, "label is carol's");
     Check.Equal(0, home.Volume.Count);
-    Check.True(home.Volume.IsEmpty, "erased: no message either");
+    Check.True(home.Volume.IsEmpty, "erased: no README either");
     Check.Bytes(Solid(30, 30, 200), home.Label.Pixels);
 });
 
@@ -523,7 +523,7 @@ Check.Run("a sealed disk opens for its recipient and nobody else", () =>
     Check.Throws(DiskError.CannotOpen, () => envelope.OpenCarried(alice, 100)); // not even the sender
     // nothing readable leaks: the file name and contents do not appear in the bytes
     Check.True(toBob.AsSpan().IndexOf(Text("hello.txt")) < 0, "file name is not visible");
-    Check.True(toBob.AsSpan().IndexOf(Text("the file is attached")) < 0, "the message is not visible");
+    Check.True(toBob.AsSpan().IndexOf(Text("the file is attached")) < 0, "the README is not visible");
 });
 
 Check.Run("a carrier can check sender, recipient and stamp without opening anything", () =>

@@ -132,7 +132,7 @@ HEX = {c: int(chr(c), 16) for c in b"0123456789abcdefABCDEF"}
 
 
 def rtf_to_text(rtf):
-    """The plain text of a message body, by the rule in the spec (section 7.4). Works in UTF-16 code units, as RTF does."""
+    """The plain text of a README, by the rule in the spec (section 7.4). Works in UTF-16 code units, as RTF does."""
     units, groups = [], []
     paragraph_end = -1  # where the text stood after the last \par
     skip, uc, pending, star = False, 1, 0, False
@@ -244,17 +244,17 @@ def rtf_to_text(rtf):
 
 def parse_volume(raw):
     need(len(raw) >= 6, "volume cut short")
-    body_length = struct.unpack_from("<I", raw, 0)[0]
-    need(body_length <= CONTENT_CAP, "over the content cap")
-    body = raw[4:4 + body_length]
-    need(len(body) == body_length, "volume cut short")
-    need(body_length == 0 or body.startswith(b"{\\rtf1"), "the message body is not RTF")
-    at = 4 + body_length
+    readme_length = struct.unpack_from("<I", raw, 0)[0]
+    need(readme_length <= CONTENT_CAP, "over the content cap")
+    readme = raw[4:4 + readme_length]
+    need(len(readme) == readme_length, "volume cut short")
+    need(readme_length == 0 or readme.startswith(b"{\\rtf1"), "the README is not RTF")
+    at = 4 + readme_length
     need(at + 2 <= len(raw), "volume cut short")
     count = struct.unpack_from("<H", raw, at)[0]
     need(count <= 224, "too many attachments")
     at += 2
-    used, previous, entries = body_length, None, []
+    used, previous, entries = readme_length, None, []
     for _ in range(count):
         need(at < len(raw), "volume cut short")
         length = raw[at]
@@ -280,7 +280,7 @@ def parse_volume(raw):
         entries.append({"name": name, "modified": modified, "size": size,
                         "sha256": hashlib.sha256(data).hexdigest()})
     need(at == len(raw), "extra data after the volume")
-    return body, entries, used
+    return readme, entries, used
 
 
 def read(file_bytes, seed=None):
@@ -352,7 +352,7 @@ def read(file_bytes, seed=None):
     for i in range(position + 1, len(hops)):
         need(hops[i]["label_hash"] == label_hash, f"hop {i + 1} carried a different label")
 
-    body, entries, used = parse_volume(volume)
+    readme, entries, used = parse_volume(volume)
 
     if transit is not None:
         need(transit["prev"] == tip, "envelope does not follow the history")
@@ -370,7 +370,7 @@ def read(file_bytes, seed=None):
         "label": {"setter": key_text("floppy:", setter), "set_by_custody_index": position + 1,
                   "pixels_sha256": hashlib.sha256(pixels).hexdigest()},
         "used_bytes": used,
-        "body": {"size": len(body), "sha256": hashlib.sha256(body).hexdigest(), "text": rtf_to_text(body)},
+        "readme": {"size": len(readme), "sha256": hashlib.sha256(readme).hexdigest(), "text": rtf_to_text(readme)},
         "attachments": entries,
     })
     return result

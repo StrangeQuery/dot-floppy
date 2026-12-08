@@ -1,4 +1,4 @@
-/// One file attached to the message.
+/// One file attached to the README.
 public struct Attachment: Sendable, Equatable {
     public let name: String
     /// Unix seconds.
@@ -8,29 +8,29 @@ public struct Attachment: Sendable, Equatable {
     var nameBytes: [UInt8] { Array(name.utf8) }
 }
 
-/// What is on a disk: one message body (RTF, or empty) and up to 224 attachments in a flat list,
-/// kept in ascending order of name bytes. The body and the attachments' data share 1,474,560 bytes.
+/// What is on a disk: one README (RTF, or empty) and up to 224 attachments in a flat list,
+/// kept in ascending order of name bytes. The README and the attachments' data share 1,474,560 bytes.
 public struct Volume: Sendable, Equatable {
-    public private(set) var body: [UInt8] = []
+    public private(set) var readme: [UInt8] = []
     public private(set) var attachments: [Attachment] = []
 
     public init() {}
 
-    public var usedBytes: Int { body.count + attachments.reduce(0) { $0 + $1.data.count } }
+    public var usedBytes: Int { readme.count + attachments.reduce(0) { $0 + $1.data.count } }
     public var freeBytes: Int { Format.contentCapBytes - usedBytes }
-    public var isEmpty: Bool { body.isEmpty && attachments.isEmpty }
-    public var bodyText: String { Rtf.plainText(body) }
+    public var isEmpty: Bool { readme.isEmpty && attachments.isEmpty }
+    public var readmeText: String { Rtf.plainText(readme) }
 
-    /// Replaces the message. The body must be empty or start with `{\rtf1`.
-    public mutating func setBody(_ rtf: [UInt8]) throws {
-        try Volume.checkBody(rtf)
-        guard usedBytes - body.count + rtf.count <= Format.contentCapBytes else {
-            throw FloppynetError(.diskFull, "That message does not fit on the disk.")
+    /// Replaces the README. It must be empty or start with `{\rtf1`.
+    public mutating func setReadme(_ rtf: [UInt8]) throws {
+        try Volume.checkReadme(rtf)
+        guard usedBytes - readme.count + rtf.count <= Format.contentCapBytes else {
+            throw FloppynetError(.diskFull, "That README does not fit on the disk.")
         }
-        body = rtf
+        readme = rtf
     }
 
-    public mutating func setBodyText(_ text: String) throws { try setBody(Rtf.fromPlainText(text)) }
+    public mutating func setReadmeText(_ text: String) throws { try setReadme(Rtf.fromPlainText(text)) }
 
     /// Adds a file, or replaces the one with the same name.
     public mutating func put(_ name: String, data: [UInt8], modified: Int64) throws {
@@ -57,7 +57,7 @@ public struct Volume: Sendable, Equatable {
     }
 
     public mutating func clear() {
-        body = []
+        readme = []
         attachments = []
     }
 
@@ -67,12 +67,12 @@ public struct Volume: Sendable, Equatable {
         return attachments.first { $0.nameBytes == key }
     }
 
-    // ---- bytes: bodyLength(u32) body count(u16) then per attachment nameLength(1) name modified(8) dataLength(u32) data
+    // ---- bytes: readmeLength(u32) readme count(u16) then per attachment nameLength(1) name modified(8) dataLength(u32) data
 
     func serialize() -> [UInt8] {
         var w = ByteWriter(capacity: usedBytes + 6 + attachments.count * 270)
-        w.u32(UInt32(body.count))
-        w.append(body)
+        w.u32(UInt32(readme.count))
+        w.append(readme)
         w.u16(UInt16(attachments.count))
         for a in attachments {
             let name = a.nameBytes
@@ -92,11 +92,11 @@ public struct Volume: Sendable, Equatable {
     static func read(_ r: inout ByteReader) throws -> Volume {
         var volume = Volume()
         var used = 0
-        let bodyLength = Int(try r.u32())
-        guard bodyLength <= Format.contentCapBytes else { throw FloppynetError(.diskFull, "The contents are larger than a disk holds.") }
-        volume.body = try r.take(bodyLength)
-        try checkBody(volume.body)
-        used += bodyLength
+        let readmeLength = Int(try r.u32())
+        guard readmeLength <= Format.contentCapBytes else { throw FloppynetError(.diskFull, "The contents are larger than a disk holds.") }
+        volume.readme = try r.take(readmeLength)
+        try checkReadme(volume.readme)
+        used += readmeLength
 
         let count = Int(try r.u16())
         guard count <= Format.maxEntries else { throw FloppynetError(.tooManyFiles, "The disk lists more than \(Format.maxEntries) attachments.") }
@@ -128,9 +128,9 @@ public struct Volume: Sendable, Equatable {
         return volume
     }
 
-    private static func checkBody(_ body: [UInt8]) throws {
-        guard body.isEmpty || body.starts(with: Format.rtfSignature) else {
-            throw FloppynetError(.badBody, "A message is empty or RTF, and this is neither.")
+    private static func checkReadme(_ readme: [UInt8]) throws {
+        guard readme.isEmpty || readme.starts(with: Format.rtfSignature) else {
+            throw FloppynetError(.badReadme, "A README is empty or RTF, and this is neither.")
         }
     }
 

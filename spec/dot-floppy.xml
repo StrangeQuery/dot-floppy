@@ -33,7 +33,7 @@
 
     <abstract>
       <t>This document specifies the .floppy format, version 1. A .floppy file
-      is a virtual 3.5-inch floppy disk: an object that holds one message and
+      is a virtual 3.5-inch floppy disk: an object that holds one README and
       up to 224 attached files in 1,474,560 bytes, carries a 320x320 picture as
       its label, and records in a signed chain every key that has held it. A
       disk is handed from one holder to the next by a signed record that costs
@@ -49,7 +49,7 @@
     <section anchor="intro">
       <name>Introduction</name>
       <t>A disk in the .floppy format is an object, not a message. Its holder
-      writes a message on it, attaches files, draws on its label, and hands it
+      writes a README on it, attaches files, draws on its label, and hands it
       to someone. After the hand-off the recipient holds the disk and the
       sender does not. A disk can be erased, reused, kept or passed on.</t>
       <t>A disk is a file. Everything that makes it that particular disk
@@ -360,8 +360,8 @@ offset  size  field
         limits (<xref target="volume"/>). The generating implementation does
         this by reading the state from the inflating stream as it goes: it
         refuses a hopCount above its ceiling before reading any hop, a
-        bodyLength above 1,474,560 before reading the body, and a running
-        total of body and data lengths above 1,474,560 before reading that
+        readmeLength above 1,474,560 before reading the README, and a running
+        total of README and data lengths above 1,474,560 before reading that
         attachment's data; after the volume it inflates at most one more byte,
         to find that nothing is left over. Nothing else bounds payloadLength
         beyond its being a u32.</t>
@@ -546,11 +546,11 @@ signature      64   by setter over
 
       <section anchor="volume">
         <name>Volume</name>
-        <t>What is on the disk: one message and the files attached to it.
+        <t>What is on the disk: one README and the files attached to it.
         There are no folders.</t>
         <artwork type="ascii-art"><![CDATA[
-bodyLength   4   u32
-body             the message, as RTF; may be empty
+readmeLength 4   u32
+readme           the README, as RTF; may be empty
 count        2   u16, at most 224
 then per attachment, in ascending order of name bytes:
   nameLength 1   1 to 255
@@ -561,7 +561,7 @@ then per attachment, in ascending order of name bytes:
 ]]></artwork>
         <t>Limits:</t>
         <ul>
-          <li>bodyLength plus the data lengths sum to at most 1,474,560 bytes.
+          <li>readmeLength plus the data lengths sum to at most 1,474,560 bytes.
           Names and timestamps are not counted.</li>
           <li>At most 224 attachments.</li>
           <li>A name is at most 255 bytes.</li>
@@ -588,21 +588,21 @@ then per attachment, in ascending order of name bytes:
         the generating implementation uses the file's modification time, in
         whole seconds. A reader <bcp14>MUST</bcp14> keep all 64 bits, since the
         volume's hash is taken over the bytes as written.</t>
-        <t>An empty disk's volume is six zero bytes: no body, no
+        <t>An empty disk's volume is six zero bytes: no README, no
         attachments.</t>
       </section>
     </section>
 
-    <section anchor="body">
-      <name>The Body</name>
-      <t>The body is empty, or it is RTF <xref target="RTF"/>: its first six
-      bytes are "{\rtf1". A disk whose body is anything else, including one to
+    <section anchor="readme">
+      <name>The README</name>
+      <t>The README is empty, or it is RTF <xref target="RTF"/>: its first six
+      bytes are "{\rtf1". A disk whose README is anything else, including one to
       five bytes, is malformed. That is the only check the format makes on a
-      body. A reader <bcp14>MUST NOT</bcp14> refuse a body for what else is in
+      README. A reader <bcp14>MUST NOT</bcp14> refuse a README for what else is in
       it, because a reader shows the part of RTF listed here and skips the
       rest, which is how RTF is meant to be read.</t>
 
-      <section anchor="body-show">
+      <section anchor="readme-show">
         <name>What a Reader Shows</name>
         <t>A reader <bcp14>MUST</bcp14> show:</t>
         <table anchor="rtf-shown">
@@ -614,11 +614,11 @@ then per attachment, in ascending order of name bytes:
             <tr><td>paragraphs and breaks</td><td>\par \line \tab \pard</td></tr>
             <tr><td>character styles</td><td>\b \i \ul \strike, each also with 0 to turn off (\b0 \i0 \ul0 \strike0); \ulnone turns underline off; \plain resets the character styles</td></tr>
             <tr><td>size</td><td>\fsN, in half points</td></tr>
-            <tr><td>colour</td><td>\cfN with \colortbl; an entry with no colour values is the reader's default ink (<xref target="body-reader-rules"/>)</td></tr>
+            <tr><td>colour</td><td>\cfN with \colortbl; an entry with no colour values is the reader's default ink (<xref target="readme-reader-rules"/>)</td></tr>
             <tr><td>alignment</td><td>\ql \qc \qr</td></tr>
             <tr><td>characters</td><td>\\ \{ \} \~ \_ \-, \'hh as Windows-1252 <xref target="CP1252"/>, \uN with \ucN, and \emdash \endash \bullet \lquote \rquote \ldblquote \rdblquote</td></tr>
             <tr><td>list markers</td><td>the text of a \pntext or \listtext group, shown as it is, when the group is not starred</td></tr>
-            <tr><td>links</td><td>{\field{\*\fldinst HYPERLINK "url"}{\fldrslt text}}; see <xref target="body-reader-rules"/></td></tr>
+            <tr><td>links</td><td>{\field{\*\fldinst HYPERLINK "url"}{\fldrslt text}}; see <xref target="readme-reader-rules"/></td></tr>
           </tbody>
         </table>
         <t>A reader <bcp14>MUST</bcp14> skip, with everything inside them, the
@@ -634,10 +634,10 @@ then per attachment, in ascending order of name bytes:
         attachment.</t>
       </section>
 
-      <section anchor="body-reader-rules">
+      <section anchor="readme-reader-rules">
         <name>Rules for Readers</name>
         <ul>
-          <li>Showing a body <bcp14>MUST NOT</bcp14> fetch anything and
+          <li>Showing a README <bcp14>MUST NOT</bcp14> fetch anything and
           <bcp14>MUST NOT</bcp14> run anything.</li>
           <li><t>A link's address is the first argument after HYPERLINK (matched
           in any case) in the \fldinst text: a quoted string, or else the next
@@ -671,12 +671,12 @@ then per attachment, in ascending order of name bytes:
           them is the default ink. Entry 0 is not otherwise special: writers
           leave it empty, so that \cf0 is the default ink. \cfN beyond the
           table is the default ink, and a negative \cfN is read as \cf0.</li>
-          <li>A body that is not well formed (unbalanced braces, a cut-off
+          <li>A README that is not well formed (unbalanced braces, a cut-off
           control word) is shown as far as it can be read.</li>
         </ul>
       </section>
 
-      <section anchor="body-reading">
+      <section anchor="readme-reading">
         <name>Reading, Exactly</name>
         <t>Readers <bcp14>MUST</bcp14> follow these rules exactly, so that
         they agree:</t>
@@ -695,14 +695,14 @@ then per attachment, in ascending order of name bytes:
           followed by a digit is text. Numbers are exact integers; ten digits
           always fit in a signed 64-bit integer.</li>
           <li>A control symbol is a backslash and one other byte that is not
-          a letter, whatever it is; a backslash at the very end of the body is ignored. \'hh with
+          a letter, whatever it is; a backslash at the very end of the README is ignored. \'hh with
           two hex digits (either case) is one Windows-1252 character, whatever
           its value: \'0d is U+000D and \'09 is U+0009, not a line break or
           \tab. \' without two hex digits is passed over and shows nothing. A
           backslash before a byte below 0x20 other than CR and LF, or before a
           byte from 0x80 up, is an unknown control symbol.</li>
           <li>\binN is followed by N raw bytes, which are stepped over, in a
-          skipped group as anywhere else; N past the end of the body steps to
+          skipped group as anywhere else; N past the end of the README steps to
           the end. \bin with no number, or with N of 0 or less, steps over
           nothing.</li>
           <li>\uN is one UTF-16 code unit: N modulo 65,536 (so a negative N has
@@ -735,9 +735,9 @@ then per attachment, in ascending order of name bytes:
         </ul>
       </section>
 
-      <section anchor="body-plain">
-        <name>Plain Text of a Body</name>
-        <t>Tools that need the message as text <bcp14>MUST</bcp14> derive it
+      <section anchor="readme-plain">
+        <name>Plain Text of a README</name>
+        <t>Tools that need the README as text <bcp14>MUST</bcp14> derive it
         as follows, so that they agree:</t>
         <ul>
           <li>The shown characters in order, with \tab as U+0009 and \line as
@@ -754,14 +754,14 @@ then per attachment, in ascending order of name bytes:
           <li>Ignored control words add nothing: \page, \sect, \cell and
           \row produce no separator, so text on either side of them runs
           together.</li>
-          <li>An empty body is the empty string.</li>
+          <li>An empty README is the empty string.</li>
         </ul>
       </section>
 
-      <section anchor="body-writing">
+      <section anchor="readme-writing">
         <name>Writing</name>
         <t>Writers <bcp14>SHOULD</bcp14> keep to the list in <xref
-        target="body-show"/>. Text is written as follows:</t>
+        target="readme-show"/>. Text is written as follows:</t>
         <ul>
           <li>Characters from U+007F up, the C1 controls included, are written
           as \uN? with N signed 16-bit; a character beyond U+FFFF is two of
@@ -771,10 +771,10 @@ then per attachment, in ascending order of name bytes:
           <li>CR LF, a lone CR and a lone LF each end a line.</li>
           <li>The other characters below U+0020 are dropped.</li>
         </ul>
-        <t>Text written this way reads back (<xref target="body-plain"/>) as
+        <t>Text written this way reads back (<xref target="readme-plain"/>) as
         the original text with each CR LF and each lone CR turned into LF and
         the dropped characters gone.</t>
-        <t>The smallest body that says "hi" is:</t>
+        <t>The smallest README that says "hi" is:</t>
         <artwork type="ascii-art"><![CDATA[
 {\rtf1\ansi hi\par}
 ]]></artwork>
@@ -786,10 +786,10 @@ then per attachment, in ascending order of name bytes:
 ]]></artwork>
         <t>The prefix is one line with no line break inside it, and it ends
         with the space after "\fs24". Text ending in a line break therefore
-        ends with an empty paragraph; empty text is an empty body. Writers need
+        ends with an empty paragraph; empty text is an empty README. Writers need
         not match these bytes, only what they read as.</t>
-        <t>The RTF test vectors (<xref target="vectors-rtf"/>) hold bodies with
-        the plain text each must read as, and plain texts with the body the
+        <t>The RTF test vectors (<xref target="vectors-rtf"/>) hold READMEs with
+        the plain text each must read as, and plain texts with the README the
         generating implementation writes for each.</t>
       </section>
     </section>
@@ -810,8 +810,8 @@ then per attachment, in ascending order of name bytes:
         the header checks (<xref target="header"/>), the length of every
         record, every key (<xref target="valid-key"/>), the hopCount against
         the reader's ceiling, the inflation rules (<xref target="deflate"/>),
-        and every limit and rule of the volume and body (<xref
-        target="volume"/>, <xref target="body"/>). A file that fails any of
+        and every limit and rule of the volume and README (<xref
+        target="volume"/>, <xref target="readme"/>). A file that fails any of
         these while being read is malformed, and is refused before any
         signature or stamp is checked. The ordered checks in <xref
         target="valid-floppy"/> and <xref target="receiving"/> apply to a file
@@ -841,7 +841,7 @@ then per attachment, in ascending order of name bytes:
           This is what makes "set by a holder three back, untouched since" a
           checked claim: an old label record put back later fails here.</li>
           <li>The volume obeys its limits and its rules (<xref
-          target="volume"/>, <xref target="body"/>).</li>
+          target="volume"/>, <xref target="readme"/>).</li>
         </ol>
         <t>To load a disk at rest, a reader parses the header; refuses a file
         in transit; inflates and parses the state; and then checks rules 1 to
@@ -1096,9 +1096,9 @@ colour = palette[diskId[0] mod 10]
         <t>A small DEFLATE stream can inflate to a very large output. The
         state has fixed-size records and a volume with hard limits, so a
         reader knows the most it can need: the genesis, the hops up to its own
-        ceiling, one label record, and the largest volume (a 4-byte body
+        ceiling, one label record, and the largest volume (a 4-byte README
         length, a 2-byte count, 224 entries of at most 1 + 255 + 8 + 4 bytes,
-        and 1,474,560 bytes of body and data). A reader bounds inflation by
+        and 1,474,560 bytes of README and data). A reader bounds inflation by
         that (<xref target="deflate"/>) and refuses lengths beyond the limits
         as it reads them, before allocating for them. The format leaves the
         chain length unbounded; the generating implementation refuses more
@@ -1110,19 +1110,19 @@ colour = palette[diskId[0] mod 10]
       </section>
 
       <section anchor="sec-rtf">
-        <name>The Body Never Fetches or Runs Anything</name>
+        <name>The README Never Fetches or Runs Anything</name>
         <t>RTF can embed pictures and objects, refer to external files, and
         carry fields. A reader of this format shows only the listed subset
-        (<xref target="body-show"/>), never fetches anything and never runs
-        anything (<xref target="body-reader-rules"/>). A reader built on a
+        (<xref target="readme-show"/>), never fetches anything and never runs
+        anything (<xref target="readme-reader-rules"/>). A reader built on a
         general-purpose RTF importer risks doing either; implementations are
-        advised to use a reader that follows <xref target="body-reading"/>
+        advised to use a reader that follows <xref target="readme-reading"/>
         rather than a platform's RTF importer. Embedded pictures and objects
         are never shown.</t>
-        <t>The exact reading rules (<xref target="body-reading"/>) exist so
+        <t>The exact reading rules (<xref target="readme-reading"/>) exist so
         that every reader shows the same text for the same bytes; a reader
-        that departs from them can show a different message from the one
-        another reader shows.</t>
+        that departs from them can show a README differently from the way
+        another reader shows it.</t>
       </section>
 
       <section anchor="sec-links">
@@ -1228,7 +1228,7 @@ colour = palette[diskId[0] mod 10]
         <dd>binary</dd>
         <dt>Security considerations:</dt>
         <dd>See <xref target="security"/> of this document. The format holds
-        no executable content. A file may hold an RTF body; readers show a
+        no executable content. A file may hold an RTF README; readers show a
         fixed subset of it and never fetch or run anything it names. A file
         may hold attached files of any type, which are data to be handled by
         the receiving system's own rules for such files. Files are
@@ -1518,7 +1518,7 @@ colour = palette[diskId[0] mod 10]
           307,200 pixel bytes) and "recordSha256" (SHA-256 of the whole
           record, the value a hop's labelHash holds);</dd>
           <dt>volume:</dt><dd>"bytes" (the serialized volume), "sha256",
-          "body" (its bytes), "plainText" (<xref target="body-plain"/>) and
+          "readme" (its bytes), "plainText" (<xref target="readme-plain"/>) and
           "attachments", each with "name", "modified" and "data".</dd>
         </dl>
         <t>An entry for a file in transit also has:</t>
@@ -1553,7 +1553,7 @@ colour = palette[diskId[0] mod 10]
           </thead>
           <tbody>
             <tr><td>minted.floppy</td><td>at rest</td><td>a new disk with its first label and an empty volume</td></tr>
-            <tr><td>written.floppy</td><td>at rest</td><td>a body and an attachment</td></tr>
+            <tr><td>written.floppy</td><td>at rest</td><td>a README and an attachment</td></tr>
             <tr><td>open&nbhy;to&nbhy;bob.floppy</td><td>in transit, open</td><td>a hop to bob, sent open</td></tr>
             <tr><td>sealed&nbhy;to&nbhy;bob.floppy</td><td>in transit, sealed</td><td>a hop to bob, sealed, with every sealing value</td></tr>
             <tr><td>received&nbhy;by&nbhy;bob.floppy</td><td>at rest</td><td>the sealed disk after bob receives it, with one hop</td></tr>
@@ -1619,20 +1619,20 @@ colour = palette[diskId[0] mod 10]
         <name>RTF Vectors</name>
         <t>In rtf&nbhy;vectors.json, "rtf" values are bytes, one per character
         (Latin-1).</t>
-        <t>"plainText" holds RTF bodies, each with "name", "rtf" and the
-        "text" (<xref target="body-plain"/>) it must read as. They cover the
-        reading rules of <xref target="body-reading"/>: paragraphs, skipped
+        <t>"plainText" holds RTF READMEs, each with "name", "rtf" and the
+        "text" (<xref target="readme-plain"/>) it must read as. They cover the
+        reading rules of <xref target="readme-reading"/>: paragraphs, skipped
         groups, \uN with \ucN and stand-ins, \*, \bin, links, Windows-1252,
         malformed input, and the rest. A reader is checked by reading each
-        body to plain text and comparing it with "text" exactly.</t>
+        README to plain text and comparing it with "text" exactly.</t>
         <t>"fromText" holds plain texts, each with "name", "text" and the
-        "rtf" body the generating implementation writes for it (<xref
-        target="body-writing"/>). These check a writer, by its output: a writer
+        "rtf" README the generating implementation writes for it (<xref
+        target="readme-writing"/>). These check a writer, by its output: a writer
         need not produce those bytes, but what it writes for "text" has to
         read back as "text" with each CR LF and each lone CR turned into LF
-        (<xref target="body-writing"/>). A reader never produces CR, so for a
+        (<xref target="readme-writing"/>). A reader never produces CR, so for a
         text that holds one, such as the vector named "carriage returns",
-        the body does not read back as "text" itself.</t>
+        the README does not read back as "text" itself.</t>
       </section>
     </section>
 
