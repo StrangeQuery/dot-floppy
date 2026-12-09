@@ -75,7 +75,7 @@ dotnet build -c Release
 alias floppy="dotnet $PWD/src/Floppynet.Cli/bin/Release/net11.0/floppy.dll"
 ```
 
-A person's key and contacts live in `~/.floppynet`, or in `$FLOPPYNET_HOME` if it is set.
+A person's contacts live in `~/.floppynet`, or in `$FLOPPYNET_HOME` if it is set. The secret key is kept where the app keeps it: in Windows Credential Manager on Windows, in the login keychain on macOS, and in `~/.floppynet/key` elsewhere. With `$FLOPPYNET_HOME` set, it is the `key` file in that folder on every system.
 
 ```
 floppy keygen                               # once

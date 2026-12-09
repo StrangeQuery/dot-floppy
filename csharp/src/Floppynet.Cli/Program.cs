@@ -45,8 +45,9 @@ internal static class Cli
           floppy verify <file> [--fast]           check everything that can be checked
           floppy fork <disk> <disk>               were these two signed over from the same point?
 
-        Your contacts live in $FLOPPYNET_HOME, or ~/.floppynet. Your secret key lives with them, except on
-        Windows without $FLOPPYNET_HOME, where it is in Windows Credential Manager, as the app keeps it.
+        Your contacts live in $FLOPPYNET_HOME, or ~/.floppynet. Your secret key lives with them, except without
+        $FLOPPYNET_HOME on Windows, where it is in Windows Credential Manager, and on macOS, where it is in the
+        login keychain, as the app keeps it.
         """;
 
     private const int ExitOk = 0, ExitError = 1, ExitUsage = 2, ExitFork = 3;
