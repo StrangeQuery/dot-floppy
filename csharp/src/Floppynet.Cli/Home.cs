@@ -3,13 +3,15 @@ namespace Floppynet.Cli;
 /// <summary>
 /// The user's key and address book. Names are local: they never go on a disk, so the same disk shows a different
 /// history to different people.
-/// Location: $FLOPPYNET_HOME, or ~/.floppynet.
+/// Location: $FLOPPYNET_HOME, or ~/.floppynet. The key is kept by <see cref="KeyStore"/>, where the app keeps it.
 /// </summary>
 internal sealed class Home
 {
     public string Directory { get; }
-    private string KeyPath => Path.Combine(Directory, "key");
     private string ContactsPath => Path.Combine(Directory, "contacts");
+    public KeyStore Store { get; }
+    private KeyPair? _key;
+    private bool _read;
 
     public Home()
     {
@@ -17,30 +19,33 @@ internal sealed class Home
         Directory = !string.IsNullOrWhiteSpace(overridden)
             ? Path.GetFullPath(overridden)
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".floppynet");
+        Store = KeyStore.For(Directory, !string.IsNullOrWhiteSpace(overridden));
     }
 
-    public bool HasKey => File.Exists(KeyPath);
+    public bool HasKey => KeyOrNull() is not null;
 
     public KeyPair CreateKey(bool overwrite)
     {
         if (HasKey && !overwrite)
-            throw new UserError($"You already have a key in {Directory}. Replacing it would strand every disk you hold. Pass --force if you mean it.");
-        System.IO.Directory.CreateDirectory(Directory);
+            throw new UserError($"You already have a key in {Store.Where}. Replacing it would strand every disk you hold. Pass --force if you mean it.");
         var key = KeyPair.Generate();
-        File.WriteAllText(KeyPath, key.ToSecretString() + "\n");
-        if (!OperatingSystem.IsWindows())
-            File.SetUnixFileMode(KeyPath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        Store.Write(key.ToSecretString());
+        _key = key;
+        _read = true;
         return key;
     }
 
-    public KeyPair Key()
-    {
-        if (!HasKey)
-            throw new UserError("You don't have a key yet. Run: floppy keygen");
-        return KeyPair.ParseSecret(File.ReadAllText(KeyPath));
-    }
+    public KeyPair Key() => KeyOrNull() ?? throw new UserError("You don't have a key yet. Run: floppy keygen");
 
-    public KeyPair? KeyOrNull() => HasKey ? Key() : null;
+    public KeyPair? KeyOrNull()
+    {
+        if (!_read)
+        {
+            _key = Store.Read() is { } secret ? KeyPair.ParseSecret(secret) : null;
+            _read = true;
+        }
+        return _key;
+    }
 
     public SortedDictionary<string, PublicKey> Contacts()
     {

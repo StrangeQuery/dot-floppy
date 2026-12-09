@@ -45,7 +45,8 @@ internal static class Cli
           floppy verify <file> [--fast]           check everything that can be checked
           floppy fork <disk> <disk>               were these two signed over from the same point?
 
-        Your key and contacts live in $FLOPPYNET_HOME, or ~/.floppynet.
+        Your contacts live in $FLOPPYNET_HOME, or ~/.floppynet. Your secret key lives with them, except on
+        Windows without $FLOPPYNET_HOME, where it is in Windows Credential Manager, as the app keeps it.
         """;
 
     private const int ExitOk = 0, ExitError = 1, ExitUsage = 2, ExitFork = 3;
@@ -123,7 +124,7 @@ internal static class Cli
         var key = Home.CreateKey(a.Has("--force"));
         Console.WriteLine("Your public key. Give it to anyone you want disks from:");
         Console.WriteLine($"  {key.Public}");
-        Console.WriteLine($"Your secret key is in {Home.Directory}. Whoever has it holds your disks.");
+        Console.WriteLine($"Your secret key is in {Home.Store.Where}. Whoever has it holds your disks.");
         return ExitOk;
     }
 
