@@ -26,6 +26,9 @@ internal static class Primitives
         return h.GetHashAndReset();
     }
 
+    /// <summary>Bytes from the system's cryptographically secure random source.</summary>
+    public static byte[] RandomBytes(int count) => RandomNumberGenerator.GetBytes(count);
+
     public static bool FixedTimeEquals(ReadOnlySpan<byte> a, ReadOnlySpan<byte> b) =>
         CryptographicOperations.FixedTimeEquals(a, b);
 

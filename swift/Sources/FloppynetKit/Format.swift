@@ -1,4 +1,4 @@
-// Constants of format version 1. Everything that carries the name (magic bytes, extension, key
+// Constants of format version 2. Everything that carries the name (magic bytes, extension, key
 // prefixes, domain tags) is in this file.
 
 public enum Format {
@@ -11,14 +11,15 @@ public enum Format {
     public static let magic: [UInt8] = [0x89, 0x46, 0x4C, 0x50, 0x0D, 0x0A, 0x1A, 0x0A]
 
     static let genesisTag = domainTag("floppynet/genesis/v1")
-    static let hopTag = domainTag("floppynet/hop/v1")
+    static let hopTag = domainTag("floppynet/hop/v2")
+    static let detailsTag = domainTag("floppynet/details/v2")
     static let labelTag = domainTag("floppynet/label/v1")
-    static let sealInfo = Array("floppynet/seal/v1".utf8)
+    static let sealInfo = Array("floppynet/seal/v2".utf8)
     /// Argon2id salt for stamps. Exactly 16 bytes, no terminator.
-    static let stampSalt = Array("floppynet-stamp1".utf8)
+    static let stampSalt = Array("floppynet-stamp2".utf8)
 
     // ---- container
-    public static let version: UInt8 = 1
+    public static let version: UInt8 = 2
     /// magic(8) version(1) flags(1) reserved(2) payloadLength(4)
     public static let headerSize = 16
     static let flagInTransit: UInt8 = 0x01
@@ -47,10 +48,17 @@ public enum Format {
 
     // ---- records
     static let genesisSize = 120
-    static let hopSize = 240
+    /// from(32) to(32) commitment(32) time(8) nonce(8) signature(64)
+    static let hopSize = 176
     /// Everything in a hop before the signature: what is signed and what is stamped.
-    static let hopSignedSize = 176
-    static let hopNonceOffset = 168
+    static let hopSignedSize = 112
+    static let hopCommitmentOffset = 64
+    static let hopTimeOffset = 96
+    static let hopNonceOffset = 104
+    /// salt(32) prev(32) volumeHash(32) labelHash(32). The hop commits to them; they travel inside the payload.
+    static let hopDetailsSize = 128
+    /// A hop as the state stores it: hop(176) followed by its details(128).
+    static let storedHopSize = hopSize + hopDetailsSize
 
     private static func domainTag(_ text: String) -> [UInt8] { Array(text.utf8) + [0] }
 }
@@ -58,7 +66,7 @@ public enum Format {
 public enum DiskError: Sendable {
     /// The bytes are not a well-formed file of this format.
     case malformed
-    /// A newer or unknown format version.
+    /// A format version other than this one, older or newer.
     case unsupportedVersion
     case badKey
     case badSignature
@@ -67,7 +75,7 @@ public enum DiskError: Sendable {
     case brokenChain
     /// The label is not attributable to a holder, or does not match what the chain carried.
     case badLabel
-    /// Contents or label differ from what the sender signed.
+    /// A hop's details, or the contents or label, differ from what the sender signed.
     case tampered
     /// Only the current holder can do this.
     case notHolder

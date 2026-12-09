@@ -239,7 +239,7 @@ func plainTextWritesAsTheVectorSays(_ v: RtfVector) {
     var disk = try Disk.mint(alice)
     try disk.volume.setReadmeText("x")
     let file = try disk.send(alice, to: bob.publicKey, options: quickSend)
-    for offset in [9, 13, 16 + 40, 16 + 100, 16 + 140, 16 + 170, 16 + 200, 16 + 240 + 5, file.count - 1] {
+    for offset in [9, 13, 16 + 10, 16 + 40, 16 + 70, 16 + 100, 16 + 108, 16 + 140, 16 + 170, 16 + 176 + 5, file.count - 1] {
         var bad = file
         bad[offset] ^= 0x01
         #expect(throws: FloppynetError.self, "byte \(offset)") { _ = try Disk.receive(bad, as: bob, options: quickVerify) }
@@ -269,7 +269,7 @@ func plainTextWritesAsTheVectorSays(_ v: RtfVector) {
     let home = try Disk.receive(try bobs.send(bob, to: alice.publicKey, options: quickSend), as: alice, options: quickVerify)
     // Rebuild Alice's state with the maker's original label: the second hop carried Bob's.
     var state = home.serializeState()
-    let labelStart = Format.genesisSize + 4 + home.chain.count * Format.hopSize
+    let labelStart = Format.genesisSize + 4 + home.chain.count * Format.storedHopSize
     state.replaceSubrange(labelStart..<labelStart + Format.labelRecordSize, with: original.serialized)
     let forged = try Disk.parseState(state, maxHops: 10)
     #expect(throws: FloppynetError.self) { try forged.verify(quickVerify) }
@@ -283,6 +283,86 @@ func plainTextWritesAsTheVectorSays(_ v: RtfVector) {
     let fork = try #require(Forks.find(toBob, toCarol))
     #expect(fork.by == alice.publicKey && fork.hopNumber == 1)
     #expect(Forks.find(toBob, toBob) == nil)
+    #expect(Forks.isForkPair(fork.first, fork.second))
+}
+
+@Test func aForkNeedsBothHopsWithMatchingDetails() throws {
+    let alice = KeyPair.generate(), bob = KeyPair.generate()
+    let disk = try Disk.mint(alice)
+    let one = try disk.send(alice, to: bob.publicKey, options: SendOptions(sealed: false, stamp: quick))
+    let two = try disk.send(alice, to: bob.publicKey, options: SendOptions(sealed: false, stamp: quick))
+    // The envelope alone shows no details, so it proves nothing.
+    #expect(!Forks.isForkPair(try Envelope.parse(one).hop!, try Envelope.parse(two).hop!))
+    let a = try Disk.readOpenTransit(one, options: quickVerify).hop
+    let b = try Disk.readOpenTransit(two, options: quickVerify).hop
+    #expect(Forks.isForkPair(a, b))
+    // Details that do not match their hop's commitment prove nothing either.
+    #expect(!Forks.isForkPair(a, b.with(a.details!)))
+    #expect(!Forks.isForkPair(a, a))
+}
+
+// ---- hop details
+
+@Test func everyHopHasAFreshSaltAndItsCommitmentHidesTheDetails() throws {
+    let alice = KeyPair.generate(), bob = KeyPair.generate()
+    let disk = try Disk.mint(alice)
+    let a = try Disk.readOpenTransit(try disk.send(alice, to: bob.publicKey, options: SendOptions(sealed: false, stamp: quick)),
+                                     options: quickVerify).hop
+    let b = try Disk.readOpenTransit(try disk.send(alice, to: bob.publicKey, options: SendOptions(sealed: false, stamp: quick)),
+                                     options: quickVerify).hop
+    #expect(a.details!.prev == b.details!.prev && a.details!.volumeHash == b.details!.volumeHash)
+    #expect(a.details!.salt != b.details!.salt && a.commitment != b.commitment)
+    #expect(Array(a.details!.prev) == disk.id)
+    #expect(Array(a.commitment) == sha256(Array("floppynet/details/v2".utf8) + [0], a.details!.bytes))
+}
+
+@Test func aFileInTransitCarriesTheEnvelopesDetailsAfterTheHops() throws {
+    let alice = KeyPair.generate(), bob = KeyPair.generate()
+    var disk = try Disk.mint(alice)
+    try disk.volume.setReadmeText("x")
+    let atBob = try Disk.receive(try disk.send(alice, to: bob.publicKey, options: quickSend), as: bob, options: quickVerify)
+    let file = try atBob.send(bob, to: alice.publicKey, options: SendOptions(sealed: false, stamp: quick))
+    #expect(file.count == 16 + 176 + Int(file.u32(at: 12)))
+    let state = try Primitives.inflate(Array(file[(16 + 176)...]), limit: Int.max)
+    let volume = atBob.volume.serialize()
+    #expect(state.count == 120 + 4 + 304 + 128 + Format.labelRecordSize + volume.count)
+    let hop = try Envelope.parse(file).hop!
+    let details = try HopDetails.parse(Array(state[(124 + 304)..<(124 + 304 + 128)]))
+    #expect(hop.with(details).matchesDetails)
+    #expect(Array(state[124..<124 + 176]) == atBob.chain[0].bytes && Array(state[124 + 176..<124 + 304]) == atBob.chain[0].details!.bytes)
+    // At rest there are no separate details.
+    let rest = try Primitives.inflate(Array(DiskFile.save(atBob)[16...]), limit: Int.max)
+    #expect(rest.count == state.count - 128)
+}
+
+@Test func storedDetailsThatDoNotMatchTheirHopAreCaught() throws {
+    let alice = KeyPair.generate(), bob = KeyPair.generate()
+    let atBob = try Disk.receive(try Disk.mint(alice).send(alice, to: bob.publicKey, options: quickSend), as: bob, options: quickVerify)
+    for offset in [0, 40, 70, 100] {
+        var state = atBob.serializeState()
+        state[124 + 176 + offset] ^= 0x01
+        let forged = try Disk.parseState(state, maxHops: 10)
+        #expect(throws: FloppynetError.self, "details byte \(offset)") { try forged.verify(quickVerify) }
+        do { try forged.verify(quickVerify) } catch let error as FloppynetError { #expect(error.code == .tampered) }
+    }
+}
+
+@Test func anEnvelopeWhoseDetailsDoNotMatchIsRefusedAsTampered() throws {
+    let alice = KeyPair.generate(), bob = KeyPair.generate()
+    let disk = try Disk.mint(alice)
+    let file = try disk.send(alice, to: bob.publicKey, options: SendOptions(sealed: false, stamp: quick))
+    let envelope = try Envelope.parse(file)
+    let (carried, details) = try envelope.openCarried(nil, maxHops: 10)
+    var salt = details!.bytes
+    salt[3] ^= 0x01
+    let changed = try HopDetails.parse(salt)
+    let forged = try Envelope.build(hop: envelope.hop, state: carried.serializeState(transitDetails: changed), sealed: false)
+    do {
+        _ = try Disk.receive(forged, as: bob, options: quickVerify)
+        Issue.record("accepted")
+    } catch let error as FloppynetError {
+        #expect(error.code == .tampered)
+    }
 }
 
 // ---- stamps

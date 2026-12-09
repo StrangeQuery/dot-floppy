@@ -32,7 +32,7 @@
     <keyword>RTF</keyword>
 
     <abstract>
-      <t>This document specifies the .floppy format, version 1. A .floppy file
+      <t>This document specifies the .floppy format, version 2. A .floppy file
       is a virtual 3.5-inch floppy disk: an object that holds one README and
       up to 224 attached files in 1,474,560 bytes, carries a 320x320 picture as
       its label, and records in a signed chain every key that has held it. A
@@ -64,9 +64,11 @@
       once, over any channel, before disks are handed between their
       owners.</t>
       <t>Each hand-off is a "hop": a record signed by the current holder that
-      names the next holder and commits to the disk's contents and label. Each
-      hop carries a stamp, a proof of work over the hop, so that sending in
-      bulk is not free. Two hops from the same point prove that the holder
+      names the next holder and commits to the disk's contents and label. The
+      commitment is salted and its opening travels inside the seal, so the
+      outside of a sealed disk shows who sent it to whom and nothing about
+      what it holds. Each hop carries a stamp, a proof of work over the hop,
+      so that sending in bulk is not free. Two hops from the same point prove that the holder
       handed the disk over twice. Such duplicates are detected, not
       prevented.</t>
       <t>This document is enough to build a reader and a writer. Test vectors
@@ -103,8 +105,8 @@
           <li>Byte values written as two digits, such as 00, 03, FF or the
           magic, are hexadecimal.</li>
           <li>"||" is concatenation. "X[a..b]" is the bytes of X from offset a
-          up to, but not including, offset b; "bytes 0..176" of a record are
-          its first 176 bytes.</li>
+          up to, but not including, offset b; "bytes 0..112" of a record are
+          its first 112 bytes.</li>
           <li>Hash: SHA-256 <xref target="FIPS180-4"/>. Signatures: Ed25519
           <xref target="RFC8032"/>. Key agreement: X25519 <xref
           target="RFC7748"/>.</li>
@@ -125,7 +127,7 @@
       <section anchor="tags">
         <name>Strings and Tags</name>
         <t>Quoted strings are ASCII. tag("...") means the string followed by
-        one zero byte; a quoted string without tag has no zero byte. Three
+        one zero byte; a quoted string without tag has no zero byte. Four
         strings are tags; the sealing info and the stamp salt are not. These
         strings are part of the bytes of the format and are used exactly as
         listed. The lengths of the tags include their zero byte.</t>
@@ -136,10 +138,11 @@
           </thead>
           <tbody>
             <tr><td>Genesis signature</td><td>tag("floppynet/genesis/v1")</td><td>21</td></tr>
-            <tr><td>Hop signature</td><td>tag("floppynet/hop/v1")</td><td>17</td></tr>
+            <tr><td>Hop signature</td><td>tag("floppynet/hop/v2")</td><td>17</td></tr>
+            <tr><td>Hop details</td><td>tag("floppynet/details/v2")</td><td>21</td></tr>
             <tr><td>Label signature</td><td>tag("floppynet/label/v1")</td><td>19</td></tr>
-            <tr><td>Sealing (HKDF info)</td><td>"floppynet/seal/v1"</td><td>17</td></tr>
-            <tr><td>Stamp (Argon2id salt)</td><td>"floppynet-stamp1"</td><td>16</td></tr>
+            <tr><td>Sealing (HKDF info)</td><td>"floppynet/seal/v2"</td><td>17</td></tr>
+            <tr><td>Stamp (Argon2id salt)</td><td>"floppynet-stamp2"</td><td>16</td></tr>
           </tbody>
         </table>
       </section>
@@ -154,7 +157,8 @@
           <dd>The key that signed a disk's genesis record.</dd>
           <dt>Hop:</dt>
           <dd>A signed record of one hand-off from one key to another (<xref
-          target="hop"/>).</dd>
+          target="hop"/>). Its details (<xref target="details"/>) are kept
+          beside it inside the state.</dd>
           <dt>Holder:</dt>
           <dd>The "to" key of a disk's last hop, or the maker if the disk has no
           hops (<xref target="holder"/>).</dd>
@@ -163,7 +167,7 @@
           target="genesis"/>).</dd>
           <dt>Tip:</dt>
           <dd>The hash of a disk's last hop, or the disk ID if the disk has no
-          hops. The next hop's "prev" is the tip.</dd>
+          hops. The next hop's details carry the tip as "prev".</dd>
           <dt>At rest:</dt>
           <dd>A file that holds a disk in its holder's keeping, with no hop on
           the outside.</dd>
@@ -299,7 +303,7 @@ u = (1 + y) / (1 - y) mod p
       <artwork type="ascii-art"><![CDATA[
 header    16   magic(8) version(1) flags(1) reserved(2)
                payloadLength(u32)
-hop      240   present only when in transit
+hop      176   present only when in transit
 payload        payloadLength bytes, to the end of the file
 ]]></artwork>
 
@@ -308,14 +312,14 @@ payload        payloadLength bytes, to the end of the file
         <artwork type="ascii-art"><![CDATA[
 offset  size  field
      0     8  magic          89 46 4C 50 0D 0A 1A 0A
-     8     1  version        1
+     8     1  version        2
      9     1  flags          bit 0 = in transit, bit 1 = sealed
     10     2  reserved       zero
     12     4  payloadLength  u32
 ]]></artwork>
         <ul>
           <li>Sealed requires in transit.</li>
-          <li>The file length <bcp14>MUST</bcp14> equal 16 + (240 if in
+          <li>The file length <bcp14>MUST</bcp14> equal 16 + (176 if in
           transit) + payloadLength.</li>
         </ul>
         <t>A reader checks, in this order:</t>
@@ -383,12 +387,12 @@ shared          = X25519(ephemeral.secret, recipientX)
                   refuse if all zero
 key             = HKDF-SHA256(ikm  = shared,
                               salt = ephemeral.public || recipientX,
-                              info = "floppynet/seal/v1"
+                              info = "floppynet/seal/v2"
                                      (17 bytes, no zero byte),
                               length = 32)
 ciphertext||tag = ChaCha20-Poly1305(key,
                               nonce = 12 zero bytes,
-                              aad   = header(16) || hop(240),
+                              aad   = header(16) || hop(176),
                               plaintext = deflated state)
 payload         = ephemeral.public(32) || ciphertext || tag(16)
 ]]></sourcecode>
@@ -420,13 +424,15 @@ payload         = ephemeral.public(32) || ciphertext || tag(16)
       <artwork type="ascii-art"><![CDATA[
 genesis     120
 hopCount      4   u32
-hops        240 each, oldest first
+hops        304 each, oldest first: hop(176) || details(128)
+details     128   only in transit: the envelope's hop's details
 label   307,328
 volume          variable, to the end
 ]]></artwork>
       <t>For a disk in transit, "hops" are the hops before the one on the
-      envelope. The recipient appends the envelope's hop on receipt. A disk at
-      rest holds all its hops.</t>
+      envelope, and "details" are the envelope's hop's details. The recipient
+      appends the envelope's hop with those details on receipt. A disk at rest
+      holds all its hops and has no separate "details".</t>
 
       <section anchor="genesis">
         <name>Genesis (120 Bytes)</name>
@@ -443,34 +449,52 @@ offset  field      size
       </section>
 
       <section anchor="hop">
-        <name>Hop (240 Bytes)</name>
+        <name>Hop (176 Bytes)</name>
         <artwork type="ascii-art"><![CDATA[
 offset  field       size
-     0  prev          32   hash of the previous hop, or the
-                           disk ID for the first hop
-    32  from          32
-    64  to            32
-    96  volumeHash    32   SHA-256 of the serialized volume as sent
-   128  labelHash     32   SHA-256 of the whole 307,328-byte label
-                           record as sent
-   160  time           8   sender's claim
-   168  nonce          8   the stamp
-   176  signature     64   by from over
-                           tag("floppynet/hop/v1") || bytes 0..176
+     0  from          32
+    32  to            32
+    64  commitment    32   SHA-256(tag("floppynet/details/v2") ||
+                                   details), over the hop's
+                           128-byte details (Section 6.3)
+    96  time           8   sender's claim
+   104  nonce          8   the stamp
+   112  signature     64   by from over
+                           tag("floppynet/hop/v2") || bytes 0..112
 ]]></artwork>
-        <t>A hop's hash is SHA-256 of all 240 bytes. "to" may equal
+        <t>A hop's hash is SHA-256 of all 176 bytes. "to" may equal
         "from".</t>
-        <t>A sender fills in everything up to the nonce, finds a nonce that
-        makes the stamp valid (<xref target="stamp"/>), and then signs. The
-        nonce is any 8 bytes; checkers only hash them.</t>
+        <t>A sender makes the details, fills in the hop up to the nonce, finds
+        a nonce that makes the stamp valid (<xref target="stamp"/>), and then
+        signs. The nonce is any 8 bytes; checkers only hash them.</t>
+      </section>
+
+      <section anchor="details">
+        <name>Hop Details (128 Bytes)</name>
+        <artwork type="ascii-art"><![CDATA[
+offset  field       size
+     0  salt          32   random, fresh for every hop
+    32  prev          32   hash of the previous hop, or the
+                           disk ID for the first hop
+    64  volumeHash    32   SHA-256 of the serialized volume as sent
+    96  labelHash     32   SHA-256 of the whole 307,328-byte label
+                           record as sent
+]]></artwork>
+        <t>The details say which disk state the hop hands over. The hop
+        commits to them through "commitment", and they travel inside the
+        payload, so on a sealed disk only the recipient and later holders
+        see them. A sender <bcp14>MUST</bcp14> take the salt from a
+        cryptographically secure random source and <bcp14>MUST NOT</bcp14>
+        reuse it: without it, anyone who can guess the contents could check
+        the guess against the commitment.</t>
       </section>
 
       <section anchor="stamp">
         <name>Stamp</name>
         <t>Sending costs compute, so that bulk sending is not free.</t>
         <sourcecode type="pseudocode"><![CDATA[
-h = Argon2id(password = hop bytes 0..176, the nonce included,
-             salt     = "floppynet-stamp1"
+h = Argon2id(password = hop bytes 0..112, the nonce included,
+             salt     = "floppynet-stamp2"
                         (16 bytes, no zero byte),
              memory   = 32,768 KiB,
              passes   = 1,
@@ -479,14 +503,14 @@ h = Argon2id(password = hop bytes 0..176, the nonce included,
              no secret, no associated data, version 0x13)
 ]]></sourcecode>
         <t>In the terms of <xref target="RFC9106"/>, the hop bytes are the
-        message P and "floppynet-stamp1" is the nonce S; the optional secret
+        message P and "floppynet-stamp2" is the nonce S; the optional secret
         value K and associated data X are empty. Some Argon2 libraries name
         their password argument "secret"; that argument takes P.</t>
         <t>The stamp is valid if h begins with at least 5 zero bits, counted
         from the most significant bit of byte 0. A sender tries nonces until it
         is; a checker computes one hash. The stamp is bound to this disk state,
-        this sender and this recipient, because all of them are in the hashed
-        bytes.</t>
+        this sender and this recipient, because the hashed bytes hold the
+        sender, the recipient and the commitment to the details.</t>
         <t>The memory size and the bit count are provisional values: they
         have not been tuned for real phones. A memory-hard stamp costs the
         checker one hash too, so checking is only 2^bits times cheaper than
@@ -829,15 +853,17 @@ then per attachment, in ascending order of name bytes:
         others in this order:</t>
         <ol>
           <li>The genesis signature verifies.</li>
-          <li>For each hop in order: "prev" equals the hash of the hop before
-          it (the disk ID for the first); "from" equals the holder at that
-          point; the signature verifies; the stamp is valid (subject to <xref
+          <li>For each hop in order: its "commitment" equals the hash of its
+          details; the details' "prev" equals the hash of the hop before it
+          (the disk ID for the first); "from" equals the holder at that point;
+          the signature verifies; the stamp is valid (subject to <xref
           target="stamp-checking"/>).</li>
           <li>setAt is the disk ID or the hash of a hop in the chain; the
           label signature verifies; and the setter is the maker if setAt is
           the disk ID, or otherwise that hop's "to".</li>
           <li>Every hop after the one named by setAt (every hop, if setAt is
-          the disk ID) has labelHash equal to the hash of the label record.
+          the disk ID) has details whose labelHash equals the hash of the label
+          record.
           This is what makes "set by a holder three back, untouched since" a
           checked claim: an old label record put back later fails here.</li>
           <li>The volume obeys its limits and its rules (<xref
@@ -866,11 +892,13 @@ then per attachment, in ascending order of name bytes:
           refused. The state is inflated and parsed.</li>
           <li>The carried disk is a valid disk (<xref
           target="valid-floppy"/>, rules 1 to 4).</li>
-          <li>The hop has "prev" equal to the carried disk's tip and "from"
-          equal to its holder, and its two hashes match the carried volume and
+          <li>The carried details hash to the hop's "commitment"; their "prev"
+          equals the carried disk's tip; the hop's "from" equals the carried
+          disk's holder; and their two hashes match the carried volume and
           label.</li>
         </ol>
-        <t>Then the hop is appended, and the recipient is the holder.</t>
+        <t>Then the hop and its details are appended, and the recipient is the
+        holder.</t>
       </section>
 
       <section anchor="stamp-checking">
@@ -883,10 +911,11 @@ then per attachment, in ascending order of name bytes:
 
       <section anchor="fork">
         <name>Forks</name>
-        <t>Two different hops with the same "prev", both validly signed by the
-        same "from", prove that key signed the disk over twice. The pair is the
-        whole proof: stamps play no part in it, and "different" means that
-        the 240 bytes differ. Forks cannot be prevented, since that would need
+        <t>Two different hops whose details have the same "prev", both validly
+        signed by the same "from" and each matching its details, prove that key
+        signed the disk over twice. The two hops with their details are the
+        whole proof: stamps play no part in it, and "different" means that the
+        176 bytes of the hops differ. Forks cannot be prevented, since that would need
         everyone to agree on one history. They can only be shown. What to do on finding
         one is the application's business.</t>
       </section>
@@ -1009,9 +1038,12 @@ colour = palette[diskId[0] mod 10]
       <section anchor="sec-carrier">
         <name>What a Carrier Sees</name>
         <t>On a sealed disk, a carrier sees the sender's key, the recipient's
-        key, the claimed time, the nonce, "prev", the two hashes, and the file
-        size. The label, the contents and all earlier history are inside the
-        seal.</t>
+        key, the claimed time, the nonce, the commitment, and the file size.
+        The hop's details, the label, the contents and all earlier history are
+        inside the seal. The commitment hides the details behind a fresh
+        random salt, so a carrier cannot check a guess at the contents
+        against it, and two envelopes of the same disk share nothing on the
+        outside but keys.</t>
         <t>A disk sent open (flags 01) shows its whole state to anyone who
         handles the file. A disk at rest is not encrypted by this format;
         protecting the caddy is up to the application and the system it runs
@@ -1028,10 +1060,12 @@ colour = palette[diskId[0] mod 10]
         refused on both sides.</t>
         <t>The seal itself does not authenticate the sender: anyone can
         encrypt to a recipient's key. What binds the contents to the sender is
-        the hop's signature, which covers the hashes of the volume and the
+        the hop's signature, which covers the commitment to the details, and
+        through them the previous hop and the hashes of the volume and the
         label, together with the receiving checks of <xref
-        target="receiving"/>, which require the carried disk to match those
-        hashes and to have the hop's sender as its holder.</t>
+        target="receiving"/>, which require the carried details to match the
+        commitment, the carried disk to match their hashes, and the hop's
+        sender to be its holder.</t>
       </section>
 
       <section anchor="sec-forks">
@@ -1039,10 +1073,12 @@ colour = palette[diskId[0] mod 10]
         <t>Nothing stops a holder from keeping a copy of a file after sending
         it, sending the same disk to two keys, or signing the same hand-off
         twice. Preventing this would need everyone to agree on one history,
-        which needs a central party. Instead, two hops with the same "prev"
-        validly signed by the same "from" are a self-contained proof that the
-        key signed the disk over twice (<xref target="fork"/>). Whoever comes
-        to see both branches can show who forked the disk. An honest
+        which needs a central party. Instead, two hops whose details have the same
+        "prev", validly signed by the same "from", are a self-contained proof
+        that the key signed the disk over twice (<xref target="fork"/>).
+        Whoever comes to hold both branches, or otherwise sees both hops with
+        their details, can show who forked the disk. A carrier with two sealed
+        envelopes cannot, since the details are inside the seals. An honest
         application deletes its copy on send.</t>
         <t>Taking back a send needs nothing in the format: if the file never
         reached anyone, discarding the unsent hop leaves the sender the holder.
@@ -1192,7 +1228,7 @@ colour = palette[diskId[0] mod 10]
       <t>The custody chain is permanent and travels inside every copy of the
       disk. Every holder of a disk sees every earlier holder's public key, the
       times each sender claimed, and whether the contents or label changed at
-      each hand-off (from the hashes). The label names the key that set it.
+      each hand-off (from the hashes in the details). The label names the key that set it.
       Handing a disk on therefore discloses its whole history to the
       recipient. The chain shows public keys only, not names; but a key that
       is known to belong to someone identifies them.</t>
@@ -1200,12 +1236,11 @@ colour = palette[diskId[0] mod 10]
       recipient, sealed or not, so that a recipient can recognize a disk from
       an unknown key before opening it. A carrier therefore learns who is
       sending to whom, and when the sender claims it was sent.</t>
-      <t>"prev" lets a carrier that sees two consecutive envelopes tell they
-      are the same disk, and equal hashes tell it the contents or label did
-      not change in between. "volumeHash" is an unsalted hash, so a carrier
-      that can guess a disk's exact contents can confirm the guess; the hash
-      of an empty volume is a constant, so a blank disk is recognizable. The
-      file size hints at how full a disk is.</t>
+      <t>A sealed envelope shows no hash of the contents and no link to the
+      disk's earlier hops, so a carrier can tie two envelopes to one disk
+      only through the keys, the times and the sizes. The file size hints at
+      how full a disk is. A sender who sends open shows everything,
+      including the details.</t>
     </section>
 
     <section anchor="iana">
@@ -1516,7 +1551,7 @@ colour = palette[diskId[0] mod 10]
           first;</dd>
           <dt>label:</dt><dd>"setter", "setAt", "pixelsSha256" (SHA-256 of the
           307,200 pixel bytes) and "recordSha256" (SHA-256 of the whole
-          record, the value a hop's labelHash holds);</dd>
+          record, the value a hop's details hold as labelHash);</dd>
           <dt>volume:</dt><dd>"bytes" (the serialized volume), "sha256",
           "readme" (its bytes), "plainText" (<xref target="readme-plain"/>) and
           "attachments", each with "name", "modified" and "data".</dd>
@@ -1524,10 +1559,12 @@ colour = palette[diskId[0] mod 10]
         <t>An entry for a file in transit also has:</t>
         <dl newline="false" spacing="compact">
           <dt>header:</dt><dd>the 16 header bytes;</dd>
-          <dt>hop:</dt><dd>the envelope's hop: "bytes", "prev", "from", "to",
-          "volumeHash", "labelHash", "time", "nonce", "hash" (of the 240
-          bytes), "signedMessage" (the tag followed by bytes 0..176) and
-          "stampHash" (the Argon2id output h);</dd>
+          <dt>hop:</dt><dd>the envelope's hop: "bytes", "from", "to",
+          "commitment", "time", "nonce", "hash" (of the 176 bytes),
+          "signedMessage" (the tag followed by bytes 0..112) and "stampHash"
+          (the Argon2id output h);</dd>
+          <dt>details:</dt><dd>the envelope's hop's details: "bytes", "salt",
+          "prev", "volumeHash" and "labelHash";</dd>
           <dt>receiveAs:</dt><dd>the key that receives it;</dd>
           <dt>stateBytesSha256:</dt><dd>SHA-256 of the inflated state;</dd>
           <dt>note:</dt><dd>a reminder that the other fields describe the disk
@@ -1590,6 +1627,14 @@ colour = palette[diskId[0] mod 10]
           <li>bad&nbhy;old&nbhy;label.floppy: after bob set his own label,
           alice put her earlier label record back; label rule 4 fails at
           hop 2.</li>
+          <li>bad&nbhy;commitment.floppy: sent open; the hop is validly
+          signed and stamped, but one byte of the salt in the carried
+          details is changed, so they do not hash to its "commitment"
+          (<xref target="receiving"/>, step 5).</li>
+          <li>bad&nbhy;prev.floppy: sent open; the hop is validly signed and
+          stamped and its details hash to its "commitment", but their "prev"
+          is 32 zero bytes, not the carried disk's tip (<xref
+          target="receiving"/>, step 5).</li>
         </ul>
         <t>"badKeys" lists key texts that must be refused, each with "text"
         and "why": the neutral point, a point of order 2, a value that is not
@@ -1643,14 +1688,13 @@ colour = palette[diskId[0] mod 10]
         <dd>If someone swaps a public key on its way to a user, that user
         seals disks to them. Out of scope.</dd>
         <dt>Linkability:</dt>
-        <dd>"prev" lets a carrier that sees two consecutive envelopes tell they
-        are the same disk, and equal hashes tell it the contents or label did
-        not change in between.</dd>
+        <dd>A carrier can tie envelopes to one disk only through the keys,
+        the claimed times and the sizes. Size also hints at how full a disk
+        is.</dd>
         <dt>Guess confirmation:</dt>
-        <dd>"volumeHash" is an unsalted hash, so a carrier that can guess a
-        disk's exact contents can confirm the guess. The hash of an empty
-        volume is a constant, so a blank disk is recognizable. Size also hints
-        at how full a disk is.</dd>
+        <dd>Every holder sees the details of each earlier hop, so a later
+        holder who can guess what a disk held at an earlier hand-off can
+        confirm the guess against that hop's volumeHash.</dd>
         <dt>At rest:</dt>
         <dd>The contents of a disk at rest are not signed. They are signed
         when it is sent.</dd>

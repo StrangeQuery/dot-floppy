@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-An independent reader for the .floppy format, written from the spec (spec/dot-floppy.txt) against different libraries
+An independent reader for the .floppy format, version 2, written from the spec (spec/dot-floppy.txt) against different libraries
 than the C# implementation uses (libsodium via PyNaCl, the reference Argon2 via argon2-cffi,
 OpenSSL via cryptography). If this and the C# library agree on a file, the format is what the
 spec says it is.
@@ -27,6 +27,17 @@ from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 MAGIC = bytes([0x89, 0x46, 0x4C, 0x50, 0x0D, 0x0A, 0x1A, 0x0A])
+VERSION = 2
+HEADER = 16
+HOP = 176
+HOP_SIGNED = 112  # bytes 0..112: the part the signature and the stamp cover
+DETAILS = 128
+GENESIS = 120
+HOP_TAG = b"floppynet/hop/v2\0"
+DETAILS_TAG = b"floppynet/details/v2\0"
+SEAL_INFO = b"floppynet/seal/v2"
+STAMP_SALT = b"floppynet-stamp2"
+MAX_HOPS = 100_000  # this reader's ceiling on the chain, the same as the generating implementation's
 LABEL_PIXELS = 320 * 320 * 3
 LABEL_RECORD = LABEL_PIXELS + 32 + 32 + 64
 CONTENT_CAP = 1_474_560
@@ -84,26 +95,40 @@ def leading_zero_bits(digest):
     return bits
 
 
-def stamp_ok(hop):
-    digest = argon2.low_level.hash_secret_raw(
-        secret=hop["raw"][:176], salt=b"floppynet-stamp1", time_cost=1, memory_cost=32 * 1024,
+def stamp_hash(signed):
+    """Argon2id over hop bytes 0..112. Argon2-cffi calls the password argument "secret"."""
+    return argon2.low_level.hash_secret_raw(
+        secret=signed, salt=STAMP_SALT, time_cost=1, memory_cost=32 * 1024,
         parallelism=1, hash_len=32, type=argon2.low_level.Type.ID, version=0x13)
-    return leading_zero_bits(digest) >= STAMP_BITS
+
+
+def stamp_ok(hop):
+    return leading_zero_bits(stamp_hash(hop["raw"][:HOP_SIGNED])) >= STAMP_BITS
 
 
 def parse_hop(raw):
-    need(len(raw) == 240, "hop is not 240 bytes")
+    """A 176-byte hop: from, to, commitment, time, nonce, signature."""
+    need(len(raw) == HOP, f"hop is not {HOP} bytes")
     return {
         "raw": raw, "hash": sha256(raw),
-        "prev": raw[0:32], "from": raw[32:64], "to": raw[64:96],
-        "volume_hash": raw[96:128], "label_hash": raw[128:160],
-        "time": struct.unpack("<q", raw[160:168])[0],
-        "signature": raw[176:240],
+        "from": raw[0:32], "to": raw[32:64], "commitment": raw[64:96],
+        "time": struct.unpack("<q", raw[96:104])[0], "nonce": raw[104:112],
+        "signature": raw[112:176], "details": None,
     }
 
 
+def parse_details(raw):
+    """A hop's 128-byte details: salt, prev, volumeHash, labelHash."""
+    need(len(raw) == DETAILS, f"hop details are not {DETAILS} bytes")
+    return {"raw": raw, "salt": raw[0:32], "prev": raw[32:64], "volume_hash": raw[64:96], "label_hash": raw[96:128]}
+
+
+def commitment(details):
+    return sha256(DETAILS_TAG, details["raw"])
+
+
 def hop_signature_ok(hop):
-    return verify(hop["from"], b"floppynet/hop/v1\0" + hop["raw"][:176], hop["signature"])
+    return verify(hop["from"], HOP_TAG + hop["raw"][:HOP_SIGNED], hop["signature"])
 
 
 def unseal(seed, aad, sealed):
@@ -114,7 +139,7 @@ def unseal(seed, aad, sealed):
     x_public = nacl.bindings.crypto_sign_ed25519_pk_to_curve25519(ed_public)
     shared = nacl.bindings.crypto_scalarmult(x_secret, ephemeral_public)
     key = HKDF(algorithm=hashes.SHA256(), length=32, salt=ephemeral_public + x_public,
-               info=b"floppynet/seal/v1").derive(shared)
+               info=SEAL_INFO).derive(shared)
     return ChaCha20Poly1305(key).decrypt(b"\0" * 12, ciphertext, aad)
 
 
@@ -283,55 +308,81 @@ def parse_volume(raw):
     return readme, entries, used
 
 
+def parse_state(state, in_transit):
+    """Splits an inflated state into its records and parses the volume. Nothing is verified here."""
+    need(len(state) >= GENESIS + 4, "state cut short")
+    genesis = state[:GENESIS]
+    hop_count = struct.unpack_from("<I", state, GENESIS)[0]
+    need(hop_count <= MAX_HOPS, "more hops than this reader accepts")
+    need(not in_transit or hop_count + 1 <= MAX_HOPS, "with the envelope's hop the chain would be longer than this reader accepts")
+    at = GENESIS + 4
+    hops = []
+    for _ in range(hop_count):
+        hop = parse_hop(state[at:at + HOP])
+        hop["details"] = parse_details(state[at + HOP:at + HOP + DETAILS])
+        hops.append(hop)
+        at += HOP + DETAILS
+    transit_details = None
+    if in_transit:
+        transit_details = parse_details(state[at:at + DETAILS])
+        at += DETAILS
+    label = state[at:at + LABEL_RECORD]
+    need(len(label) == LABEL_RECORD, "label cut short")
+    at += LABEL_RECORD
+    volume = state[at:]
+    readme, entries, used = parse_volume(volume)
+    return genesis, hops, transit_details, label, volume, readme, entries, used
+
+
 def read(file_bytes, seed=None):
-    need(file_bytes[:8] == MAGIC, "not a disk file")
-    need(file_bytes[8] == 1, "unknown version")
+    """Reads a disk file. With seed, the file is received as that key: a file in transit must be addressed to it."""
+    # header (section 4.1), in the spec's order
+    need(len(file_bytes) >= HEADER and file_bytes[:8] == MAGIC, "not a disk file")
+    need(file_bytes[8] == VERSION, f"unsupported version {file_bytes[8]}")
     flags = file_bytes[9]
     need(flags in (0, 1, 3) and file_bytes[10:12] == b"\0\0", "bad header")
     in_transit, is_sealed = bool(flags & 1), bool(flags & 2)
     payload_length = struct.unpack("<I", file_bytes[12:16])[0]
-    body_at = 16 + (240 if in_transit else 0)
+    body_at = HEADER + (HOP if in_transit else 0)
     need(len(file_bytes) == body_at + payload_length, "length does not match the header")
     payload = file_bytes[body_at:]
 
     result = {"state": "in transit, sealed" if is_sealed else "in transit, open" if in_transit else "at rest"}
     transit = None
     if in_transit:
-        transit = parse_hop(file_bytes[16:256])
+        # receiving, steps 1 and 2 (section 8.4)
+        transit = parse_hop(file_bytes[HEADER:body_at])
+        if seed is not None:
+            own = nacl.bindings.crypto_sign_seed_keypair(seed)[0]
+            need(transit["to"] == own, "addressed to a different key")
         need(hop_signature_ok(transit), "envelope signature invalid")
         need(stamp_ok(transit), "envelope not stamped")
         result["envelope"] = {"from": key_text("floppy:", transit["from"]), "to": key_text("floppy:", transit["to"]),
-                              "time": transit["time"], "signature": "valid", "stamp": "valid"}
+                              "time": transit["time"], "signature": "valid", "stamp": "valid",
+                              "commitment": transit["commitment"].hex(), "nonce": transit["nonce"].hex(),
+                              "hash": transit["hash"].hex()}
     if is_sealed:
         if seed is None:
             result["opened"] = False
             return result
-        payload = unseal(seed, file_bytes[:256], payload)
+        # step 3: the associated data is the header and the hop on the envelope
+        payload = unseal(seed, file_bytes[:body_at], payload)
 
     inflater = zlib.decompressobj(-15)
     state = inflater.decompress(payload)
     need(inflater.eof, "deflate stream did not end")
     result["opened"] = True
+    genesis, hops, transit_details, label, volume, readme, entries, used = parse_state(state, in_transit)
 
-    genesis = state[:120]
+    # a valid disk, rules 1 to 4 (section 8.3)
     maker = genesis[:32]
     need(verify(maker, b"floppynet/genesis/v1\0" + genesis[:56], genesis[56:120]), "genesis signature invalid")
     disk_id = sha256(genesis)
 
-    hop_count = struct.unpack_from("<I", state, 120)[0]
-    at = 124
-    hops = []
-    for _ in range(hop_count):
-        hops.append(parse_hop(state[at:at + 240]))
-        at += 240
-    label = state[at:at + LABEL_RECORD]
-    need(len(label) == LABEL_RECORD, "label cut short")
-    at += LABEL_RECORD
-    volume = state[at:]
-
     holder, tip = maker, disk_id
     for i, hop in enumerate(hops):
-        need(hop["prev"] == tip, f"hop {i + 1} does not link")
+        need(commitment(hop["details"]) == hop["commitment"], f"hop {i + 1} details do not match its commitment")
+        need(hop["details"]["prev"] == tip, f"hop {i + 1} does not link")
         need(hop["from"] == holder, f"hop {i + 1} signed by a non-holder")
         need(hop_signature_ok(hop), f"hop {i + 1} signature invalid")
         need(stamp_ok(hop), f"hop {i + 1} not stamped")
@@ -339,8 +390,6 @@ def read(file_bytes, seed=None):
 
     pixels, setter = label[:LABEL_PIXELS], label[LABEL_PIXELS:LABEL_PIXELS + 32]
     set_at, label_signature = label[LABEL_PIXELS + 32:LABEL_PIXELS + 64], label[LABEL_PIXELS + 64:]
-    need(verify(setter, b"floppynet/label/v1\0" + disk_id + set_at + sha256(pixels), label_signature),
-         "label signature invalid")
     label_hash = sha256(label)
     if set_at == disk_id:
         position, expected = -1, maker
@@ -348,28 +397,41 @@ def read(file_bytes, seed=None):
         matches = [i for i, hop in enumerate(hops) if hop["hash"] == set_at]
         need(matches, "label set at a point outside this history")
         position, expected = matches[0], hops[matches[0]]["to"]
+    need(verify(setter, b"floppynet/label/v1\0" + disk_id + set_at + sha256(pixels), label_signature),
+         "label signature invalid")
     need(setter == expected, "label set by a non-holder")
     for i in range(position + 1, len(hops)):
-        need(hops[i]["label_hash"] == label_hash, f"hop {i + 1} carried a different label")
+        need(hops[i]["details"]["label_hash"] == label_hash, f"hop {i + 1} carried a different label")
 
-    readme, entries, used = parse_volume(volume)
-
+    carried_holder = holder
     if transit is not None:
-        need(transit["prev"] == tip, "envelope does not follow the history")
+        # receiving, step 5
+        details = transit_details
+        need(commitment(details) == transit["commitment"], "envelope details do not match its commitment")
+        need(details["prev"] == tip, "envelope does not follow the history")
         need(transit["from"] == holder, "envelope signed by a non-holder")
-        need(transit["volume_hash"] == sha256(volume), "contents are not what the sender signed")
-        need(transit["label_hash"] == label_hash, "label is not what the sender signed")
+        need(details["volume_hash"] == sha256(volume), "contents are not what the sender signed")
+        need(details["label_hash"] == label_hash, "label is not what the sender signed")
+        transit["details"] = details
+        result["envelope"]["details"] = {"salt": details["salt"].hex(), "prev": details["prev"].hex(),
+                                         "volume_hash": details["volume_hash"].hex(),
+                                         "label_hash": details["label_hash"].hex()}
         hops.append(transit)
         holder = transit["to"]
 
     result.update({
         "disk_id": disk_id.hex(),
+        "state_sha256": hashlib.sha256(state).hexdigest(),
         "maker": key_text("floppy:", maker),
         "holder": key_text("floppy:", holder),
+        "carried_holder": key_text("floppy:", carried_holder),
         "custody": [key_text("floppy:", maker)] + [key_text("floppy:", h["to"]) for h in hops],
+        "chain": [h["hash"].hex() for h in hops],
         "label": {"setter": key_text("floppy:", setter), "set_by_custody_index": position + 1,
-                  "pixels_sha256": hashlib.sha256(pixels).hexdigest()},
+                  "set_at": set_at.hex(), "pixels_sha256": hashlib.sha256(pixels).hexdigest(),
+                  "record_sha256": label_hash.hex()},
         "used_bytes": used,
+        "volume_sha256": hashlib.sha256(volume).hexdigest(),
         "readme": {"size": len(readme), "sha256": hashlib.sha256(readme).hexdigest(), "text": rtf_to_text(readme)},
         "attachments": entries,
     })

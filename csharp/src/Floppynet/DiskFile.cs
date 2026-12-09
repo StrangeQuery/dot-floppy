@@ -7,21 +7,22 @@ namespace Floppynet;
 /// The outer container. Every file is:
 ///
 ///   header(16)   magic(8) version(1) flags(1) reserved(2) payloadLength(u32)
-///   hop(240)     only when in transit
+///   hop(176)     only when in transit
 ///   payload      payloadLength bytes, to the end of the file
 ///
-/// The payload is the disk's state, deflated. When sealed it is that, encrypted to the hop's recipient:
-/// ephemeralKey(32) ciphertext tag(16), with the header and hop as associated data.
+/// The payload is the disk's state, deflated; in transit the state ends its hops with the envelope's hop's details.
+/// When sealed it is that, encrypted to the hop's recipient: ephemeralKey(32) ciphertext tag(16), with the header and
+/// hop as associated data.
 ///
-/// A sealed envelope shows a carrier the sender, the recipient, the claimed time, the stamp, two hashes and its size.
-/// Everything else, including the label and the earlier history, is inside.
+/// A sealed envelope shows a carrier the sender, the recipient, the claimed time, the stamp, the commitment and its
+/// size. Everything else, including the hop's details, the label and the earlier history, is inside.
 /// </summary>
 public sealed class Envelope
 {
     private readonly byte[] _header;
     private readonly byte[] _payload;
 
-    /// <summary>Null for a disk at rest.</summary>
+    /// <summary>Null for a disk at rest. Read from the outside, so its <see cref="Floppynet.Hop.Details"/> are null.</summary>
     public Hop? Hop { get; }
     public bool InTransit => Hop is not null;
     public bool IsSealed { get; }
@@ -68,14 +69,14 @@ public sealed class Envelope
     {
         if (Hop is null)
             throw new FloppynetException(DiskError.WrongState, "This disk is not in transit.");
-        return (Hop.VerifySignature(), Hop.VerifyStamp(stamp ?? StampParams.V1));
+        return (Hop.VerifySignature(), Hop.VerifyStamp(stamp ?? StampParams.Standard));
     }
 
     /// <summary>
     /// Opens the payload and returns the disk as it was carried: for a disk in transit, as the sender held it, before
-    /// the transit hop is added. Does not verify the history; callers do.
+    /// the transit hop is added, with the details of the envelope's hop. Does not verify the history; callers do.
     /// </summary>
-    internal Disk OpenCarried(KeyPair? key, int maxHops)
+    internal (Disk Disk, HopDetails? Details) OpenCarried(KeyPair? key, int maxHops)
     {
         byte[] deflated;
         if (IsSealed)
@@ -93,10 +94,10 @@ public sealed class Envelope
         {
             using var source = new MemoryStream(deflated, writable: false);
             using var inflater = new DeflateStream(source, CompressionMode.Decompress);
-            var disk = Disk.ReadState(inflater, maxHops);
+            var carried = Disk.ReadState(inflater, maxHops, InTransit);
             if (inflater.ReadByte() != -1)
                 throw new FloppynetException(DiskError.Malformed, "There is extra data after the disk's contents.");
-            return disk;
+            return carried;
         }
         catch (InvalidDataException)
         {
@@ -104,6 +105,10 @@ public sealed class Envelope
         }
     }
 
+    /// <summary>
+    /// Puts a state in a file. For a disk in transit the state has to end its hops with the hop's details, as
+    /// <see cref="Disk.SerializeState(HopDetails?)"/> writes them.
+    /// </summary>
     internal static byte[] Build(Hop? hop, byte[] state, bool isSealed)
     {
         if (isSealed && hop is null)
@@ -159,7 +164,7 @@ public static class DiskFile
         var envelope = Envelope.Parse(file);
         if (envelope.InTransit)
             throw new FloppynetException(DiskError.WrongState, "This disk is in transit. Receive it first.");
-        var disk = envelope.OpenCarried(null, options.MaxHops);
+        var disk = envelope.OpenCarried(null, options.MaxHops).Disk;
         disk.Verify(options);
         return disk;
     }
@@ -195,12 +200,15 @@ public static class Forks
     }
 
     /// <summary>
-    /// True if the two hops, on their own, prove a double hand-off: same prev, same signer, both signatures valid,
-    /// different bytes. No other part of either chain is needed.
+    /// True if the two hops with their details, on their own, prove a double hand-off: each hop matches its details,
+    /// the details have the same prev, the same key signed both, both signatures are valid, and the 176 bytes of the
+    /// hops differ. No other part of either chain is needed. A hop whose details are not known proves nothing.
     /// </summary>
     public static bool IsForkPair(Hop x, Hop y) =>
         !x.SameBytes(y)
-        && x.Prev.SequenceEqual(y.Prev)
+        && x.MatchesDetails
+        && y.MatchesDetails
+        && x.Details!.Prev.SequenceEqual(y.Details!.Prev)
         && x.From.Equals(y.From)
         && x.VerifySignature()
         && y.VerifySignature();

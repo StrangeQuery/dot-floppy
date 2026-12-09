@@ -10,20 +10,20 @@ namespace Floppynet;
 public sealed record StampParams(int MemoryKiB, int Iterations, int DifficultyBits)
 {
     /// <summary>
-    /// Version 1: 32 MiB, one pass, 5 bits (32 tries on average).
+    /// The format's stamp: 32 MiB, one pass, 5 bits (32 tries on average).
     /// One hash took about 50 ms on a 2-core cloud VM with the managed Argon2, so a send averages under two seconds there.
     /// These numbers are a starting point to tune on real phones, not a measured optimum.
     /// </summary>
-    public static readonly StampParams V1 = new(32 * 1024, 1, 5);
+    public static readonly StampParams Standard = new(32 * 1024, 1, 5);
 }
 
 public static class Stamp
 {
-    /// <summary>Argon2id over the 176 signed bytes of a hop (nonce included).</summary>
+    /// <summary>Argon2id over the 112 signed bytes of a hop (nonce included).</summary>
     public static byte[] Hash(ReadOnlySpan<byte> hopSignedBytes, StampParams parameters)
     {
         if (hopSignedBytes.Length != Format.HopSignedSize)
-            throw new ArgumentException("A stamp is computed over the 176 signed bytes of a hop.", nameof(hopSignedBytes));
+            throw new ArgumentException("A stamp is computed over the 112 signed bytes of a hop.", nameof(hopSignedBytes));
         return Primitives.Argon2id(hopSignedBytes.ToArray(), Format.StampSalt.ToArray(),
             parameters.MemoryKiB, parameters.Iterations, Format.HashSize);
     }
@@ -38,7 +38,7 @@ public static class Stamp
         CancellationToken cancellation = default, IProgress<long>? tries = null)
     {
         if (hopSignedBytes.Length != Format.HopSignedSize)
-            throw new ArgumentException("A stamp is computed over the 176 signed bytes of a hop.", nameof(hopSignedBytes));
+            throw new ArgumentException("A stamp is computed over the 112 signed bytes of a hop.", nameof(hopSignedBytes));
 
         var nonceField = hopSignedBytes.Slice(Format.HopNonceOffset, 8);
         ulong nonce = BinaryPrimitives.ReadUInt64LittleEndian(RandomNumberGenerator.GetBytes(8));

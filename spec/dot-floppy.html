@@ -7,7 +7,7 @@
 <title>The .floppy Format: Signed, Hand-Off Virtual Floppy Disks</title>
 <meta content="J. Whittington" name="author">
 <meta content="
-       This document specifies the .floppy format, version 1. A .floppy file
+       This document specifies the .floppy format, version 2. A .floppy file
       is a virtual 3.5-inch floppy disk: an object that holds one README and
       up to 224 attached files in 1,474,560 bytes, carries a 320x320 picture as
       its label, and records in a signed chain every key that has held it. A
@@ -1262,7 +1262,7 @@ li > p:last-of-type:only-child {
 <h1 id="title">The .floppy Format: Signed, Hand-Off Virtual Floppy Disks</h1>
 <section id="section-abstract">
       <h2 id="abstract"><a href="#abstract" class="selfRef">Abstract</a></h2>
-<p id="section-abstract-1">This document specifies the .floppy format, version 1. A .floppy file
+<p id="section-abstract-1">This document specifies the .floppy format, version 2. A .floppy file
       is a virtual 3.5-inch floppy disk: an object that holds one README and
       up to 224 attached files in 1,474,560 bytes, carries a 320x320 picture as
       its label, and records in a signed chain every key that has held it. A
@@ -1378,16 +1378,19 @@ li > p:last-of-type:only-child {
                 <p id="section-toc.1-1.6.2.1.1"><a href="#section-6.1" class="auto internal xref">6.1</a>.  <a href="#name-genesis-120-bytes" class="internal xref">Genesis (120 Bytes)</a></p>
 </li>
               <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.6.2.2">
-                <p id="section-toc.1-1.6.2.2.1"><a href="#section-6.2" class="auto internal xref">6.2</a>.  <a href="#name-hop-240-bytes" class="internal xref">Hop (240 Bytes)</a></p>
+                <p id="section-toc.1-1.6.2.2.1"><a href="#section-6.2" class="auto internal xref">6.2</a>.  <a href="#name-hop-176-bytes" class="internal xref">Hop (176 Bytes)</a></p>
 </li>
               <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.6.2.3">
-                <p id="section-toc.1-1.6.2.3.1"><a href="#section-6.3" class="auto internal xref">6.3</a>.  <a href="#name-stamp" class="internal xref">Stamp</a></p>
+                <p id="section-toc.1-1.6.2.3.1"><a href="#section-6.3" class="auto internal xref">6.3</a>.  <a href="#name-hop-details-128-bytes" class="internal xref">Hop Details (128 Bytes)</a></p>
 </li>
               <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.6.2.4">
-                <p id="section-toc.1-1.6.2.4.1"><a href="#section-6.4" class="auto internal xref">6.4</a>.  <a href="#name-label-307328-bytes" class="internal xref">Label (307,328 Bytes)</a></p>
+                <p id="section-toc.1-1.6.2.4.1"><a href="#section-6.4" class="auto internal xref">6.4</a>.  <a href="#name-stamp" class="internal xref">Stamp</a></p>
 </li>
               <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.6.2.5">
-                <p id="section-toc.1-1.6.2.5.1"><a href="#section-6.5" class="auto internal xref">6.5</a>.  <a href="#name-volume" class="internal xref">Volume</a></p>
+                <p id="section-toc.1-1.6.2.5.1"><a href="#section-6.5" class="auto internal xref">6.5</a>.  <a href="#name-label-307328-bytes" class="internal xref">Label (307,328 Bytes)</a></p>
+</li>
+              <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.6.2.6">
+                <p id="section-toc.1-1.6.2.6.1"><a href="#section-6.6" class="auto internal xref">6.6</a>.  <a href="#name-volume" class="internal xref">Volume</a></p>
 </li>
             </ul>
 </li>
@@ -1562,9 +1565,11 @@ li > p:last-of-type:only-child {
       once, over any channel, before disks are handed between their
       owners.<a href="#section-1-3" class="pilcrow">¶</a></p>
 <p id="section-1-4">Each hand-off is a "hop": a record signed by the current holder that
-      names the next holder and commits to the disk's contents and label. Each
-      hop carries a stamp, a proof of work over the hop, so that sending in
-      bulk is not free. Two hops from the same point prove that the holder
+      names the next holder and commits to the disk's contents and label. The
+      commitment is salted and its opening travels inside the seal, so the
+      outside of a sealed disk shows who sent it to whom and nothing about
+      what it holds. Each hop carries a stamp, a proof of work over the hop,
+      so that sending in bulk is not free. Two hops from the same point prove that the holder
       handed the disk over twice. Such duplicates are detected, not
       prevented.<a href="#section-1-4" class="pilcrow">¶</a></p>
 <p id="section-1-5">This document is enough to build a reader and a writer. Test vectors
@@ -1603,15 +1608,15 @@ li > p:last-of-type:only-child {
           <li class="normal" id="section-2.2-1.2">Bit strings are read most significant bit first within each
           byte: the base32 of key text (<a href="#key-text" class="auto internal xref">Section 3.1</a>) packs bits
           as <span>[<a href="#RFC4648" class="cite xref">RFC4648</a>]</span> does, and the leading zero bits of a stamp
-          (<a href="#stamp" class="auto internal xref">Section 6.3</a>) are counted from the most significant bit
+          (<a href="#stamp" class="auto internal xref">Section 6.4</a>) are counted from the most significant bit
           of byte 0.<a href="#section-2.2-1.2" class="pilcrow">¶</a>
 </li>
           <li class="normal" id="section-2.2-1.3">Byte values written as two digits, such as 00, 03, FF or the
           magic, are hexadecimal.<a href="#section-2.2-1.3" class="pilcrow">¶</a>
 </li>
           <li class="normal" id="section-2.2-1.4">"||" is concatenation. "X[a..b]" is the bytes of X from offset a
-          up to, but not including, offset b; "bytes 0..176" of a record are
-          its first 176 bytes.<a href="#section-2.2-1.4" class="pilcrow">¶</a>
+          up to, but not including, offset b; "bytes 0..112" of a record are
+          its first 112 bytes.<a href="#section-2.2-1.4" class="pilcrow">¶</a>
 </li>
           <li class="normal" id="section-2.2-1.5">Hash: SHA-256 <span>[<a href="#FIPS180-4" class="cite xref">FIPS180-4</a>]</span>. Signatures: Ed25519
           <span>[<a href="#RFC8032" class="cite xref">RFC8032</a>]</span>. Key agreement: X25519 <span>[<a href="#RFC7748" class="cite xref">RFC7748</a>]</span>.<a href="#section-2.2-1.5" class="pilcrow">¶</a>
@@ -1640,7 +1645,7 @@ li > p:last-of-type:only-child {
 <a href="#section-2.3" class="section-number selfRef">2.3. </a><a href="#name-strings-and-tags" class="section-name selfRef">Strings and Tags</a>
         </h3>
 <p id="section-2.3-1">Quoted strings are ASCII. tag("...") means the string followed by
-        one zero byte; a quoted string without tag has no zero byte. Three
+        one zero byte; a quoted string without tag has no zero byte. Four
         strings are tags; the sealing info and the stamp salt are not. These
         strings are part of the bytes of the format and are used exactly as
         listed. The lengths of the tags include their zero byte.<a href="#section-2.3-1" class="pilcrow">¶</a></p>
@@ -1665,8 +1670,13 @@ li > p:last-of-type:only-child {
             </tr>
             <tr>
               <td class="text-left" rowspan="1" colspan="1">Hop signature</td>
-              <td class="text-left" rowspan="1" colspan="1">tag("floppynet/hop/v1")</td>
+              <td class="text-left" rowspan="1" colspan="1">tag("floppynet/hop/v2")</td>
               <td class="text-left" rowspan="1" colspan="1">17</td>
+            </tr>
+            <tr>
+              <td class="text-left" rowspan="1" colspan="1">Hop details</td>
+              <td class="text-left" rowspan="1" colspan="1">tag("floppynet/details/v2")</td>
+              <td class="text-left" rowspan="1" colspan="1">21</td>
             </tr>
             <tr>
               <td class="text-left" rowspan="1" colspan="1">Label signature</td>
@@ -1675,12 +1685,12 @@ li > p:last-of-type:only-child {
             </tr>
             <tr>
               <td class="text-left" rowspan="1" colspan="1">Sealing (HKDF info)</td>
-              <td class="text-left" rowspan="1" colspan="1">"floppynet/seal/v1"</td>
+              <td class="text-left" rowspan="1" colspan="1">"floppynet/seal/v2"</td>
               <td class="text-left" rowspan="1" colspan="1">17</td>
             </tr>
             <tr>
               <td class="text-left" rowspan="1" colspan="1">Stamp (Argon2id salt)</td>
-              <td class="text-left" rowspan="1" colspan="1">"floppynet-stamp1"</td>
+              <td class="text-left" rowspan="1" colspan="1">"floppynet-stamp2"</td>
               <td class="text-left" rowspan="1" colspan="1">16</td>
             </tr>
           </tbody>
@@ -1704,7 +1714,8 @@ li > p:last-of-type:only-child {
 </dd>
           <dd class="break"></dd>
 <dt id="section-2.4-1.5">Hop:</dt>
-          <dd style="margin-left: 1.5em" id="section-2.4-1.6">A signed record of one hand-off from one key to another (<a href="#hop" class="auto internal xref">Section 6.2</a>).<a href="#section-2.4-1.6" class="pilcrow">¶</a>
+          <dd style="margin-left: 1.5em" id="section-2.4-1.6">A signed record of one hand-off from one key to another (<a href="#hop" class="auto internal xref">Section 6.2</a>). Its details (<a href="#details" class="auto internal xref">Section 6.3</a>) are kept
+          beside it inside the state.<a href="#section-2.4-1.6" class="pilcrow">¶</a>
 </dd>
           <dd class="break"></dd>
 <dt id="section-2.4-1.7">Holder:</dt>
@@ -1718,7 +1729,7 @@ li > p:last-of-type:only-child {
           <dd class="break"></dd>
 <dt id="section-2.4-1.11">Tip:</dt>
           <dd style="margin-left: 1.5em" id="section-2.4-1.12">The hash of a disk's last hop, or the disk ID if the disk has no
-          hops. The next hop's "prev" is the tip.<a href="#section-2.4-1.12" class="pilcrow">¶</a>
+          hops. The next hop's details carry the tip as "prev".<a href="#section-2.4-1.12" class="pilcrow">¶</a>
 </dd>
           <dd class="break"></dd>
 <dt id="section-2.4-1.13">At rest:</dt>
@@ -1911,7 +1922,7 @@ u = (1 + y) / (1 - y) mod p
 <pre>
 header    16   magic(8) version(1) flags(1) reserved(2)
                payloadLength(u32)
-hop      240   present only when in transit
+hop      176   present only when in transit
 payload        payloadLength bytes, to the end of the file
 </pre><a href="#section-4-1" class="pilcrow">¶</a>
 </div>
@@ -1924,7 +1935,7 @@ payload        payloadLength bytes, to the end of the file
 <pre>
 offset  size  field
      0     8  magic          89 46 4C 50 0D 0A 1A 0A
-     8     1  version        1
+     8     1  version        2
      9     1  flags          bit 0 = in transit, bit 1 = sealed
     10     2  reserved       zero
     12     4  payloadLength  u32
@@ -1933,7 +1944,7 @@ offset  size  field
 <ul class="normal">
 <li class="normal" id="section-4.1-2.1">Sealed requires in transit.<a href="#section-4.1-2.1" class="pilcrow">¶</a>
 </li>
-          <li class="normal" id="section-4.1-2.2">The file length <span class="bcp14">MUST</span> equal 16 + (240 if in
+          <li class="normal" id="section-4.1-2.2">The file length <span class="bcp14">MUST</span> equal 16 + (176 if in
           transit) + payloadLength.<a href="#section-4.1-2.2" class="pilcrow">¶</a>
 </li>
         </ul>
@@ -2007,7 +2018,7 @@ offset  size  field
         malformed.<a href="#section-4.3-2" class="pilcrow">¶</a></p>
 <p id="section-4.3-3">A reader <span class="bcp14">MUST</span> bound how much it inflates by its own
         ceiling on hops (<a href="#known-chain-length" class="auto internal xref">Appendix B</a>) and the volume's
-        limits (<a href="#volume" class="auto internal xref">Section 6.5</a>). The generating implementation does
+        limits (<a href="#volume" class="auto internal xref">Section 6.6</a>). The generating implementation does
         this by reading the state from the inflating stream as it goes: it
         refuses a hopCount above its ceiling before reading any hop, a
         readmeLength above 1,474,560 before reading the README, and a running
@@ -2038,12 +2049,12 @@ shared          = X25519(ephemeral.secret, recipientX)
                   refuse if all zero
 key             = HKDF-SHA256(ikm  = shared,
                               salt = ephemeral.public || recipientX,
-                              info = "floppynet/seal/v1"
+                              info = "floppynet/seal/v2"
                                      (17 bytes, no zero byte),
                               length = 32)
 ciphertext||tag = ChaCha20-Poly1305(key,
                               nonce = 12 zero bytes,
-                              aad   = header(16) || hop(240),
+                              aad   = header(16) || hop(176),
                               plaintext = deflated state)
 payload         = ephemeral.public(32) || ciphertext || tag(16)
 </pre><a href="#section-5-1" class="pilcrow">¶</a>
@@ -2080,14 +2091,16 @@ payload         = ephemeral.public(32) || ciphertext || tag(16)
 <pre>
 genesis     120
 hopCount      4   u32
-hops        240 each, oldest first
+hops        304 each, oldest first: hop(176) || details(128)
+details     128   only in transit: the envelope's hop's details
 label   307,328
 volume          variable, to the end
 </pre><a href="#section-6-2" class="pilcrow">¶</a>
 </div>
 <p id="section-6-3">For a disk in transit, "hops" are the hops before the one on the
-      envelope. The recipient appends the envelope's hop on receipt. A disk at
-      rest holds all its hops.<a href="#section-6-3" class="pilcrow">¶</a></p>
+      envelope, and "details" are the envelope's hop's details. The recipient
+      appends the envelope's hop with those details on receipt. A disk at rest
+      holds all its hops and has no separate "details".<a href="#section-6-3" class="pilcrow">¶</a></p>
 <div id="genesis">
 <section id="section-6.1">
         <h3 id="name-genesis-120-bytes">
@@ -2109,77 +2122,100 @@ offset  field      size
 </div>
 <div id="hop">
 <section id="section-6.2">
-        <h3 id="name-hop-240-bytes">
-<a href="#section-6.2" class="section-number selfRef">6.2. </a><a href="#name-hop-240-bytes" class="section-name selfRef">Hop (240 Bytes)</a>
+        <h3 id="name-hop-176-bytes">
+<a href="#section-6.2" class="section-number selfRef">6.2. </a><a href="#name-hop-176-bytes" class="section-name selfRef">Hop (176 Bytes)</a>
         </h3>
 <div class="alignLeft art-ascii-art art-text artwork" id="section-6.2-1">
 <pre>
 offset  field       size
-     0  prev          32   hash of the previous hop, or the
-                           disk ID for the first hop
-    32  from          32
-    64  to            32
-    96  volumeHash    32   SHA-256 of the serialized volume as sent
-   128  labelHash     32   SHA-256 of the whole 307,328-byte label
-                           record as sent
-   160  time           8   sender's claim
-   168  nonce          8   the stamp
-   176  signature     64   by from over
-                           tag("floppynet/hop/v1") || bytes 0..176
+     0  from          32
+    32  to            32
+    64  commitment    32   SHA-256(tag("floppynet/details/v2") ||
+                                   details), over the hop's
+                           128-byte details (Section 6.3)
+    96  time           8   sender's claim
+   104  nonce          8   the stamp
+   112  signature     64   by from over
+                           tag("floppynet/hop/v2") || bytes 0..112
 </pre><a href="#section-6.2-1" class="pilcrow">¶</a>
 </div>
-<p id="section-6.2-2">A hop's hash is SHA-256 of all 240 bytes. "to" may equal
+<p id="section-6.2-2">A hop's hash is SHA-256 of all 176 bytes. "to" may equal
         "from".<a href="#section-6.2-2" class="pilcrow">¶</a></p>
-<p id="section-6.2-3">A sender fills in everything up to the nonce, finds a nonce that
-        makes the stamp valid (<a href="#stamp" class="auto internal xref">Section 6.3</a>), and then signs. The
-        nonce is any 8 bytes; checkers only hash them.<a href="#section-6.2-3" class="pilcrow">¶</a></p>
+<p id="section-6.2-3">A sender makes the details, fills in the hop up to the nonce, finds
+        a nonce that makes the stamp valid (<a href="#stamp" class="auto internal xref">Section 6.4</a>), and then
+        signs. The nonce is any 8 bytes; checkers only hash them.<a href="#section-6.2-3" class="pilcrow">¶</a></p>
+</section>
+</div>
+<div id="details">
+<section id="section-6.3">
+        <h3 id="name-hop-details-128-bytes">
+<a href="#section-6.3" class="section-number selfRef">6.3. </a><a href="#name-hop-details-128-bytes" class="section-name selfRef">Hop Details (128 Bytes)</a>
+        </h3>
+<div class="alignLeft art-ascii-art art-text artwork" id="section-6.3-1">
+<pre>
+offset  field       size
+     0  salt          32   random, fresh for every hop
+    32  prev          32   hash of the previous hop, or the
+                           disk ID for the first hop
+    64  volumeHash    32   SHA-256 of the serialized volume as sent
+    96  labelHash     32   SHA-256 of the whole 307,328-byte label
+                           record as sent
+</pre><a href="#section-6.3-1" class="pilcrow">¶</a>
+</div>
+<p id="section-6.3-2">The details say which disk state the hop hands over. The hop
+        commits to them through "commitment", and they travel inside the
+        payload, so on a sealed disk only the recipient and later holders
+        see them. A sender <span class="bcp14">MUST</span> take the salt from a
+        cryptographically secure random source and <span class="bcp14">MUST NOT</span>
+        reuse it: without it, anyone who can guess the contents could check
+        the guess against the commitment.<a href="#section-6.3-2" class="pilcrow">¶</a></p>
 </section>
 </div>
 <div id="stamp">
-<section id="section-6.3">
+<section id="section-6.4">
         <h3 id="name-stamp">
-<a href="#section-6.3" class="section-number selfRef">6.3. </a><a href="#name-stamp" class="section-name selfRef">Stamp</a>
+<a href="#section-6.4" class="section-number selfRef">6.4. </a><a href="#name-stamp" class="section-name selfRef">Stamp</a>
         </h3>
-<p id="section-6.3-1">Sending costs compute, so that bulk sending is not free.<a href="#section-6.3-1" class="pilcrow">¶</a></p>
-<div class="lang-pseudocode sourcecode" id="section-6.3-2">
+<p id="section-6.4-1">Sending costs compute, so that bulk sending is not free.<a href="#section-6.4-1" class="pilcrow">¶</a></p>
+<div class="lang-pseudocode sourcecode" id="section-6.4-2">
 <pre>
-h = Argon2id(password = hop bytes 0..176, the nonce included,
-             salt     = "floppynet-stamp1"
+h = Argon2id(password = hop bytes 0..112, the nonce included,
+             salt     = "floppynet-stamp2"
                         (16 bytes, no zero byte),
              memory   = 32,768 KiB,
              passes   = 1,
              lanes    = 1,
              output   = 32 bytes,
              no secret, no associated data, version 0x13)
-</pre><a href="#section-6.3-2" class="pilcrow">¶</a>
+</pre><a href="#section-6.4-2" class="pilcrow">¶</a>
 </div>
-<p id="section-6.3-3">In the terms of <span>[<a href="#RFC9106" class="cite xref">RFC9106</a>]</span>, the hop bytes are the
-        message P and "floppynet-stamp1" is the nonce S; the optional secret
+<p id="section-6.4-3">In the terms of <span>[<a href="#RFC9106" class="cite xref">RFC9106</a>]</span>, the hop bytes are the
+        message P and "floppynet-stamp2" is the nonce S; the optional secret
         value K and associated data X are empty. Some Argon2 libraries name
-        their password argument "secret"; that argument takes P.<a href="#section-6.3-3" class="pilcrow">¶</a></p>
-<p id="section-6.3-4">The stamp is valid if h begins with at least 5 zero bits, counted
+        their password argument "secret"; that argument takes P.<a href="#section-6.4-3" class="pilcrow">¶</a></p>
+<p id="section-6.4-4">The stamp is valid if h begins with at least 5 zero bits, counted
         from the most significant bit of byte 0. A sender tries nonces until it
         is; a checker computes one hash. The stamp is bound to this disk state,
-        this sender and this recipient, because all of them are in the hashed
-        bytes.<a href="#section-6.3-4" class="pilcrow">¶</a></p>
-<p id="section-6.3-5">The memory size and the bit count are provisional values: they
+        this sender and this recipient, because the hashed bytes hold the
+        sender, the recipient and the commitment to the details.<a href="#section-6.4-4" class="pilcrow">¶</a></p>
+<p id="section-6.4-5">The memory size and the bit count are provisional values: they
         have not been tuned for real phones. A memory-hard stamp costs the
         checker one hash too, so checking is only 2^bits times cheaper than
-        sending.<a href="#section-6.3-5" class="pilcrow">¶</a></p>
-<p id="section-6.3-6">How a sender searches for a nonce is its own business. The
+        sending.<a href="#section-6.4-5" class="pilcrow">¶</a></p>
+<p id="section-6.4-6">How a sender searches for a nonce is its own business. The
         generating implementation starts from 8 random bytes and counts, as a
         little-endian 64-bit integer that wraps. A counter has to carry
         through all 8 bytes: one confined to a single byte allows 256 tries,
         and with 5 bits required roughly one send in 3,400 needs more than
-        that.<a href="#section-6.3-6" class="pilcrow">¶</a></p>
+        that.<a href="#section-6.4-6" class="pilcrow">¶</a></p>
 </section>
 </div>
 <div id="label">
-<section id="section-6.4">
+<section id="section-6.5">
         <h3 id="name-label-307328-bytes">
-<a href="#section-6.4" class="section-number selfRef">6.4. </a><a href="#name-label-307328-bytes" class="section-name selfRef">Label (307,328 Bytes)</a>
+<a href="#section-6.5" class="section-number selfRef">6.5. </a><a href="#name-label-307328-bytes" class="section-name selfRef">Label (307,328 Bytes)</a>
         </h3>
-<div class="alignLeft art-ascii-art art-text artwork" id="section-6.4-1">
+<div class="alignLeft art-ascii-art art-text artwork" id="section-6.5-1">
 <pre>
 pixels    307,200   320 x 320, 3 bytes (R, G, B) a pixel,
                     left to right, rows top to bottom
@@ -2188,20 +2224,20 @@ setAt          32   the chain tip the setter held the disk under
 signature      64   by setter over
                     tag("floppynet/label/v1") || diskId ||
                     setAt || SHA-256(pixels)
-</pre><a href="#section-6.4-1" class="pilcrow">¶</a>
+</pre><a href="#section-6.5-1" class="pilcrow">¶</a>
 </div>
-<p id="section-6.4-2">"setAt" is the disk ID if the maker set the label before any hop,
+<p id="section-6.5-2">"setAt" is the disk ID if the maker set the label before any hop,
         otherwise the hash of a hop that delivered the disk to the setter.
         A writer sets it to the tip at the time the label is set. Validity
         (<a href="#valid-floppy" class="auto internal xref">Section 8.3</a>, rules 3 and 4) accepts any hop whose
         "to" is the setter, provided every later hop carries the label
-        unchanged.<a href="#section-6.4-2" class="pilcrow">¶</a></p>
-<p id="section-6.4-3">Every disk has a signed label from the start. Making a disk sets
+        unchanged.<a href="#section-6.5-2" class="pilcrow">¶</a></p>
+<p id="section-6.5-3">Every disk has a signed label from the start. Making a disk sets
         its first label: the maker is the setter and setAt is the disk ID. Its
         pixels are the maker's choice; the generating implementation makes a
-        blank one, every byte FF (white). There is no unset label.<a href="#section-6.4-3" class="pilcrow">¶</a></p>
-<p id="section-6.4-4">The pixels are the flat wraparound sticker of a 3.5-inch
-        floppy:<a href="#section-6.4-4" class="pilcrow">¶</a></p>
+        blank one, every byte FF (white). There is no unset label.<a href="#section-6.5-3" class="pilcrow">¶</a></p>
+<p id="section-6.5-4">The pixels are the flat wraparound sticker of a 3.5-inch
+        floppy:<a href="#section-6.5-4" class="pilcrow">¶</a></p>
 <span id="name-label-bands"></span><div id="label-bands">
 <table class="center" id="table-4">
           <caption>
@@ -2234,24 +2270,24 @@ signature      64   by setter over
           </tbody>
         </table>
 </div>
-<p id="section-6.4-6">The front is upright at the bottom of the image. The edge and flap
+<p id="section-6.5-6">The front is upright at the bottom of the image. The edge and flap
         continue upward from it, as the sticker does before it is folded
-        over. The format does not name a colour space for the pixels.<a href="#section-6.4-6" class="pilcrow">¶</a></p>
-<p id="section-6.4-7">There is one label operation: set. Drawing on a label is, at this
+        over. The format does not name a colour space for the pixels.<a href="#section-6.5-6" class="pilcrow">¶</a></p>
+<p id="section-6.5-7">There is one label operation: set. Drawing on a label is, at this
         level, peeling it off and sticking on an edited copy. A label is always
         attributed whole to the key that last set it. Only the holder sets a
         label, and the holder sets it at the current tip. This is a rule for
-        writers; readers check rules 3 and 4 of <a href="#valid-floppy" class="auto internal xref">Section 8.3</a>.<a href="#section-6.4-7" class="pilcrow">¶</a></p>
+        writers; readers check rules 3 and 4 of <a href="#valid-floppy" class="auto internal xref">Section 8.3</a>.<a href="#section-6.5-7" class="pilcrow">¶</a></p>
 </section>
 </div>
 <div id="volume">
-<section id="section-6.5">
+<section id="section-6.6">
         <h3 id="name-volume">
-<a href="#section-6.5" class="section-number selfRef">6.5. </a><a href="#name-volume" class="section-name selfRef">Volume</a>
+<a href="#section-6.6" class="section-number selfRef">6.6. </a><a href="#name-volume" class="section-name selfRef">Volume</a>
         </h3>
-<p id="section-6.5-1">What is on the disk: one README and the files attached to it.
-        There are no folders.<a href="#section-6.5-1" class="pilcrow">¶</a></p>
-<div class="alignLeft art-ascii-art art-text artwork" id="section-6.5-2">
+<p id="section-6.6-1">What is on the disk: one README and the files attached to it.
+        There are no folders.<a href="#section-6.6-1" class="pilcrow">¶</a></p>
+<div class="alignLeft art-ascii-art art-text artwork" id="section-6.6-2">
 <pre>
 readmeLength 4   u32
 readme           the README, as RTF; may be empty
@@ -2262,47 +2298,47 @@ then per attachment, in ascending order of name bytes:
   modified   8   signed 64-bit Unix seconds
   dataLength 4   u32
   data           dataLength bytes
-</pre><a href="#section-6.5-2" class="pilcrow">¶</a>
+</pre><a href="#section-6.6-2" class="pilcrow">¶</a>
 </div>
-<p id="section-6.5-3">Limits:<a href="#section-6.5-3" class="pilcrow">¶</a></p>
+<p id="section-6.6-3">Limits:<a href="#section-6.6-3" class="pilcrow">¶</a></p>
 <ul class="normal">
-<li class="normal" id="section-6.5-4.1">readmeLength plus the data lengths sum to at most 1,474,560 bytes.
-          Names and timestamps are not counted.<a href="#section-6.5-4.1" class="pilcrow">¶</a>
+<li class="normal" id="section-6.6-4.1">readmeLength plus the data lengths sum to at most 1,474,560 bytes.
+          Names and timestamps are not counted.<a href="#section-6.6-4.1" class="pilcrow">¶</a>
 </li>
-          <li class="normal" id="section-6.5-4.2">At most 224 attachments.<a href="#section-6.5-4.2" class="pilcrow">¶</a>
+          <li class="normal" id="section-6.6-4.2">At most 224 attachments.<a href="#section-6.6-4.2" class="pilcrow">¶</a>
 </li>
-          <li class="normal" id="section-6.5-4.3">A name is at most 255 bytes.<a href="#section-6.5-4.3" class="pilcrow">¶</a>
+          <li class="normal" id="section-6.6-4.3">A name is at most 255 bytes.<a href="#section-6.6-4.3" class="pilcrow">¶</a>
 </li>
         </ul>
-<p id="section-6.5-5">Name rules:<a href="#section-6.5-5" class="pilcrow">¶</a></p>
+<p id="section-6.6-5">Name rules:<a href="#section-6.6-5" class="pilcrow">¶</a></p>
 <ul class="normal">
-<li class="normal" id="section-6.5-6.1">A name is strictly valid UTF-8 <span>[<a href="#RFC3629" class="cite xref">RFC3629</a>]</span> (no
-          overlong forms, no encoded surrogates).<a href="#section-6.5-6.1" class="pilcrow">¶</a>
+<li class="normal" id="section-6.6-6.1">A name is strictly valid UTF-8 <span>[<a href="#RFC3629" class="cite xref">RFC3629</a>]</span> (no
+          overlong forms, no encoded surrogates).<a href="#section-6.6-6.1" class="pilcrow">¶</a>
 </li>
-          <li class="normal" id="section-6.5-6.2">No "/" and no "\".<a href="#section-6.5-6.2" class="pilcrow">¶</a>
+          <li class="normal" id="section-6.6-6.2">No "/" and no "\".<a href="#section-6.6-6.2" class="pilcrow">¶</a>
 </li>
-          <li class="normal" id="section-6.5-6.3">Not "." or "..".<a href="#section-6.5-6.3" class="pilcrow">¶</a>
+          <li class="normal" id="section-6.6-6.3">Not "." or "..".<a href="#section-6.6-6.3" class="pilcrow">¶</a>
 </li>
-          <li class="normal" id="section-6.5-6.4">No characters below U+0020 and no U+007F. Other characters are
-          allowed.<a href="#section-6.5-6.4" class="pilcrow">¶</a>
+          <li class="normal" id="section-6.6-6.4">No characters below U+0020 and no U+007F. Other characters are
+          allowed.<a href="#section-6.6-6.4" class="pilcrow">¶</a>
 </li>
-          <li class="normal" id="section-6.5-6.5">Attachments are strictly ascending by raw name bytes (compared
+          <li class="normal" id="section-6.6-6.5">Attachments are strictly ascending by raw name bytes (compared
           as unsigned bytes, a name that is a prefix of another sorting
-          first), which also rules out duplicates.<a href="#section-6.5-6.5" class="pilcrow">¶</a>
+          first), which also rules out duplicates.<a href="#section-6.6-6.5" class="pilcrow">¶</a>
 </li>
         </ul>
-<p id="section-6.5-7">Names are compared as bytes; this version does not normalize
+<p id="section-6.6-7">Names are compared as bytes; this version does not normalize
         Unicode. Someone who wants folders attaches an archive. A reader
         <span class="bcp14">MUST</span> check all of the limits and rules in this section
         on every disk it reads, its own or anyone else's; a volume that breaks
         one is malformed. The order in which they are checked is not
-        significant, since each failure has the same result.<a href="#section-6.5-7" class="pilcrow">¶</a></p>
-<p id="section-6.5-8">"modified" is the writer's claim of when the file was last changed;
+        significant, since each failure has the same result.<a href="#section-6.6-7" class="pilcrow">¶</a></p>
+<p id="section-6.6-8">"modified" is the writer's claim of when the file was last changed;
         the generating implementation uses the file's modification time, in
         whole seconds. A reader <span class="bcp14">MUST</span> keep all 64 bits, since the
-        volume's hash is taken over the bytes as written.<a href="#section-6.5-8" class="pilcrow">¶</a></p>
-<p id="section-6.5-9">An empty disk's volume is six zero bytes: no README, no
-        attachments.<a href="#section-6.5-9" class="pilcrow">¶</a></p>
+        volume's hash is taken over the bytes as written.<a href="#section-6.6-8" class="pilcrow">¶</a></p>
+<p id="section-6.6-9">An empty disk's volume is six zero bytes: no README, no
+        attachments.<a href="#section-6.6-9" class="pilcrow">¶</a></p>
 </section>
 </div>
 </section>
@@ -2616,7 +2652,7 @@ then per attachment, in ascending order of name bytes:
         the header checks (<a href="#header" class="auto internal xref">Section 4.1</a>), the length of every
         record, every key (<a href="#valid-key" class="auto internal xref">Section 3.2</a>), the hopCount against
         the reader's ceiling, the inflation rules (<a href="#deflate" class="auto internal xref">Section 4.3</a>),
-        and every limit and rule of the volume and README (<a href="#volume" class="auto internal xref">Section 6.5</a>, <a href="#readme" class="auto internal xref">Section 7</a>). A file that fails any of
+        and every limit and rule of the volume and README (<a href="#volume" class="auto internal xref">Section 6.6</a>, <a href="#readme" class="auto internal xref">Section 7</a>). A file that fails any of
         these while being read is malformed, and is refused before any
         signature or stamp is checked. The ordered checks in <a href="#valid-floppy" class="auto internal xref">Section 8.3</a> and <a href="#receiving" class="auto internal xref">Section 8.4</a> apply to a file
         that parses; the order fixes which failure is reported when there is
@@ -2637,20 +2673,22 @@ then per attachment, in ascending order of name bytes:
 <ol start="1" type="1" class="normal type-1" id="section-8.3-2">
           <li id="section-8.3-2.1">The genesis signature verifies.<a href="#section-8.3-2.1" class="pilcrow">¶</a>
 </li>
-          <li id="section-8.3-2.2">For each hop in order: "prev" equals the hash of the hop before
-          it (the disk ID for the first); "from" equals the holder at that
-          point; the signature verifies; the stamp is valid (subject to <a href="#stamp-checking" class="auto internal xref">Section 8.5</a>).<a href="#section-8.3-2.2" class="pilcrow">¶</a>
+          <li id="section-8.3-2.2">For each hop in order: its "commitment" equals the hash of its
+          details; the details' "prev" equals the hash of the hop before it
+          (the disk ID for the first); "from" equals the holder at that point;
+          the signature verifies; the stamp is valid (subject to <a href="#stamp-checking" class="auto internal xref">Section 8.5</a>).<a href="#section-8.3-2.2" class="pilcrow">¶</a>
 </li>
           <li id="section-8.3-2.3">setAt is the disk ID or the hash of a hop in the chain; the
           label signature verifies; and the setter is the maker if setAt is
           the disk ID, or otherwise that hop's "to".<a href="#section-8.3-2.3" class="pilcrow">¶</a>
 </li>
           <li id="section-8.3-2.4">Every hop after the one named by setAt (every hop, if setAt is
-          the disk ID) has labelHash equal to the hash of the label record.
+          the disk ID) has details whose labelHash equals the hash of the label
+          record.
           This is what makes "set by a holder three back, untouched since" a
           checked claim: an old label record put back later fails here.<a href="#section-8.3-2.4" class="pilcrow">¶</a>
 </li>
-          <li id="section-8.3-2.5">The volume obeys its limits and its rules (<a href="#volume" class="auto internal xref">Section 6.5</a>, <a href="#readme" class="auto internal xref">Section 7</a>).<a href="#section-8.3-2.5" class="pilcrow">¶</a>
+          <li id="section-8.3-2.5">The volume obeys its limits and its rules (<a href="#volume" class="auto internal xref">Section 6.6</a>, <a href="#readme" class="auto internal xref">Section 7</a>).<a href="#section-8.3-2.5" class="pilcrow">¶</a>
 </li>
         </ol>
 <p id="section-8.3-3">To load a disk at rest, a reader parses the header; refuses a file
@@ -2680,12 +2718,14 @@ then per attachment, in ascending order of name bytes:
 </li>
           <li id="section-8.4-2.4">The carried disk is a valid disk (<a href="#valid-floppy" class="auto internal xref">Section 8.3</a>, rules 1 to 4).<a href="#section-8.4-2.4" class="pilcrow">¶</a>
 </li>
-          <li id="section-8.4-2.5">The hop has "prev" equal to the carried disk's tip and "from"
-          equal to its holder, and its two hashes match the carried volume and
+          <li id="section-8.4-2.5">The carried details hash to the hop's "commitment"; their "prev"
+          equals the carried disk's tip; the hop's "from" equals the carried
+          disk's holder; and their two hashes match the carried volume and
           label.<a href="#section-8.4-2.5" class="pilcrow">¶</a>
 </li>
         </ol>
-<p id="section-8.4-3">Then the hop is appended, and the recipient is the holder.<a href="#section-8.4-3" class="pilcrow">¶</a></p>
+<p id="section-8.4-3">Then the hop and its details are appended, and the recipient is the
+        holder.<a href="#section-8.4-3" class="pilcrow">¶</a></p>
 </section>
 </div>
 <div id="stamp-checking">
@@ -2704,10 +2744,11 @@ then per attachment, in ascending order of name bytes:
         <h3 id="name-forks">
 <a href="#section-8.6" class="section-number selfRef">8.6. </a><a href="#name-forks" class="section-name selfRef">Forks</a>
         </h3>
-<p id="section-8.6-1">Two different hops with the same "prev", both validly signed by the
-        same "from", prove that key signed the disk over twice. The pair is the
-        whole proof: stamps play no part in it, and "different" means that
-        the 240 bytes differ. Forks cannot be prevented, since that would need
+<p id="section-8.6-1">Two different hops whose details have the same "prev", both validly
+        signed by the same "from" and each matching its details, prove that key
+        signed the disk over twice. The two hops with their details are the
+        whole proof: stamps play no part in it, and "different" means that the
+        176 bytes of the hops differ. Forks cannot be prevented, since that would need
         everyone to agree on one history. They can only be shown. What to do on finding
         one is the application's business.<a href="#section-8.6-1" class="pilcrow">¶</a></p>
 </section>
@@ -2913,9 +2954,12 @@ colour = palette[diskId[0] mod 10]
 <a href="#section-11.1" class="section-number selfRef">11.1. </a><a href="#name-what-a-carrier-sees" class="section-name selfRef">What a Carrier Sees</a>
         </h3>
 <p id="section-11.1-1">On a sealed disk, a carrier sees the sender's key, the recipient's
-        key, the claimed time, the nonce, "prev", the two hashes, and the file
-        size. The label, the contents and all earlier history are inside the
-        seal.<a href="#section-11.1-1" class="pilcrow">¶</a></p>
+        key, the claimed time, the nonce, the commitment, and the file size.
+        The hop's details, the label, the contents and all earlier history are
+        inside the seal. The commitment hides the details behind a fresh
+        random salt, so a carrier cannot check a guess at the contents
+        against it, and two envelopes of the same disk share nothing on the
+        outside but keys.<a href="#section-11.1-1" class="pilcrow">¶</a></p>
 <p id="section-11.1-2">A disk sent open (flags 01) shows its whole state to anyone who
         handles the file. A disk at rest is not encrypted by this format;
         protecting the caddy is up to the application and the system it runs
@@ -2935,9 +2979,11 @@ colour = palette[diskId[0] mod 10]
         refused on both sides.<a href="#section-11.2-1" class="pilcrow">¶</a></p>
 <p id="section-11.2-2">The seal itself does not authenticate the sender: anyone can
         encrypt to a recipient's key. What binds the contents to the sender is
-        the hop's signature, which covers the hashes of the volume and the
-        label, together with the receiving checks of <a href="#receiving" class="auto internal xref">Section 8.4</a>, which require the carried disk to match those
-        hashes and to have the hop's sender as its holder.<a href="#section-11.2-2" class="pilcrow">¶</a></p>
+        the hop's signature, which covers the commitment to the details, and
+        through them the previous hop and the hashes of the volume and the
+        label, together with the receiving checks of <a href="#receiving" class="auto internal xref">Section 8.4</a>, which require the carried details to match the
+        commitment, the carried disk to match their hashes, and the hop's
+        sender to be its holder.<a href="#section-11.2-2" class="pilcrow">¶</a></p>
 </section>
 </div>
 <div id="sec-forks">
@@ -2948,10 +2994,12 @@ colour = palette[diskId[0] mod 10]
 <p id="section-11.3-1">Nothing stops a holder from keeping a copy of a file after sending
         it, sending the same disk to two keys, or signing the same hand-off
         twice. Preventing this would need everyone to agree on one history,
-        which needs a central party. Instead, two hops with the same "prev"
-        validly signed by the same "from" are a self-contained proof that the
-        key signed the disk over twice (<a href="#fork" class="auto internal xref">Section 8.6</a>). Whoever comes
-        to see both branches can show who forked the disk. An honest
+        which needs a central party. Instead, two hops whose details have the same
+        "prev", validly signed by the same "from", are a self-contained proof
+        that the key signed the disk over twice (<a href="#fork" class="auto internal xref">Section 8.6</a>).
+        Whoever comes to hold both branches, or otherwise sees both hops with
+        their details, can show who forked the disk. A carrier with two sealed
+        envelopes cannot, since the details are inside the seals. An honest
         application deletes its copy on send.<a href="#section-11.3-1" class="pilcrow">¶</a></p>
 <p id="section-11.3-2">Taking back a send needs nothing in the format: if the file never
         reached anyone, discarding the unsent hop leaves the sender the holder.
@@ -2979,7 +3027,7 @@ colour = palette[diskId[0] mod 10]
 <p id="section-11.5-1">The stamp makes each hop cost a few seconds of memory-hard compute,
         so that bulk sending is not economical. It does not authenticate
         anyone and does not stop a determined sender; it only prices sending.
-        The parameters (<a href="#stamp" class="auto internal xref">Section 6.3</a>) are provisional.<a href="#section-11.5-1" class="pilcrow">¶</a></p>
+        The parameters (<a href="#stamp" class="auto internal xref">Section 6.4</a>) are provisional.<a href="#section-11.5-1" class="pilcrow">¶</a></p>
 <p id="section-11.5-2">Because the stamp is memory-hard, checking one also costs one
         Argon2id evaluation with 32 MiB of memory. A disk with a long chain
         costs its reader one such evaluation per hop if every stamp is
@@ -3064,7 +3112,7 @@ colour = palette[diskId[0] mod 10]
 <a href="#section-11.10" class="section-number selfRef">11.10. </a><a href="#name-attachment-names" class="section-name selfRef">Attachment Names</a>
         </h3>
 <p id="section-11.10-1">An attachment's name is chosen by whoever wrote the disk, and the
-        name rules (<a href="#volume" class="auto internal xref">Section 6.5</a>) allow far more than most file
+        name rules (<a href="#volume" class="auto internal xref">Section 6.6</a>) allow far more than most file
         systems or users expect. A name can hold:<a href="#section-11.10-1" class="pilcrow">¶</a></p>
 <ul class="normal">
 <li class="normal" id="section-11.10-2.1">bidirectional controls such as U+202E RIGHT-TO-LEFT OVERRIDE,
@@ -3135,7 +3183,7 @@ colour = palette[diskId[0] mod 10]
 <p id="section-12-1">The custody chain is permanent and travels inside every copy of the
       disk. Every holder of a disk sees every earlier holder's public key, the
       times each sender claimed, and whether the contents or label changed at
-      each hand-off (from the hashes). The label names the key that set it.
+      each hand-off (from the hashes in the details). The label names the key that set it.
       Handing a disk on therefore discloses its whole history to the
       recipient. The chain shows public keys only, not names; but a key that
       is known to belong to someone identifies them.<a href="#section-12-1" class="pilcrow">¶</a></p>
@@ -3143,12 +3191,11 @@ colour = palette[diskId[0] mod 10]
       recipient, sealed or not, so that a recipient can recognize a disk from
       an unknown key before opening it. A carrier therefore learns who is
       sending to whom, and when the sender claims it was sent.<a href="#section-12-2" class="pilcrow">¶</a></p>
-<p id="section-12-3">"prev" lets a carrier that sees two consecutive envelopes tell they
-      are the same disk, and equal hashes tell it the contents or label did
-      not change in between. "volumeHash" is an unsalted hash, so a carrier
-      that can guess a disk's exact contents can confirm the guess; the hash
-      of an empty volume is a constant, so a blank disk is recognizable. The
-      file size hints at how full a disk is.<a href="#section-12-3" class="pilcrow">¶</a></p>
+<p id="section-12-3">A sealed envelope shows no hash of the contents and no link to the
+      disk's earlier hops, so a carrier can tie two envelopes to one disk
+      only through the keys, the times and the sizes. The file size hints at
+      how full a disk is. A sender who sends open shows everything,
+      including the details.<a href="#section-12-3" class="pilcrow">¶</a></p>
 </section>
 </div>
 <div id="iana">
@@ -3411,7 +3458,7 @@ colour = palette[diskId[0] mod 10]
 <dt id="appendix-A.1-4.15">label:</dt>
           <dd style="margin-left: 1.5em" id="appendix-A.1-4.16">"setter", "setAt", "pixelsSha256" (SHA-256 of the
           307,200 pixel bytes) and "recordSha256" (SHA-256 of the whole
-          record, the value a hop's labelHash holds);<a href="#appendix-A.1-4.16" class="pilcrow">¶</a>
+          record, the value a hop's details hold as labelHash);<a href="#appendix-A.1-4.16" class="pilcrow">¶</a>
 </dd>
           <dd class="break"></dd>
 <dt id="appendix-A.1-4.17">volume:</dt>
@@ -3428,24 +3475,29 @@ colour = palette[diskId[0] mod 10]
 </dd>
           <dd class="break"></dd>
 <dt id="appendix-A.1-6.3">hop:</dt>
-          <dd style="margin-left: 1.5em" id="appendix-A.1-6.4">the envelope's hop: "bytes", "prev", "from", "to",
-          "volumeHash", "labelHash", "time", "nonce", "hash" (of the 240
-          bytes), "signedMessage" (the tag followed by bytes 0..176) and
-          "stampHash" (the Argon2id output h);<a href="#appendix-A.1-6.4" class="pilcrow">¶</a>
+          <dd style="margin-left: 1.5em" id="appendix-A.1-6.4">the envelope's hop: "bytes", "from", "to",
+          "commitment", "time", "nonce", "hash" (of the 176 bytes),
+          "signedMessage" (the tag followed by bytes 0..112) and "stampHash"
+          (the Argon2id output h);<a href="#appendix-A.1-6.4" class="pilcrow">¶</a>
 </dd>
           <dd class="break"></dd>
-<dt id="appendix-A.1-6.5">receiveAs:</dt>
-          <dd style="margin-left: 1.5em" id="appendix-A.1-6.6">the key that receives it;<a href="#appendix-A.1-6.6" class="pilcrow">¶</a>
+<dt id="appendix-A.1-6.5">details:</dt>
+          <dd style="margin-left: 1.5em" id="appendix-A.1-6.6">the envelope's hop's details: "bytes", "salt",
+          "prev", "volumeHash" and "labelHash";<a href="#appendix-A.1-6.6" class="pilcrow">¶</a>
 </dd>
           <dd class="break"></dd>
-<dt id="appendix-A.1-6.7">stateBytesSha256:</dt>
-          <dd style="margin-left: 1.5em" id="appendix-A.1-6.8">SHA-256 of the inflated state;<a href="#appendix-A.1-6.8" class="pilcrow">¶</a>
+<dt id="appendix-A.1-6.7">receiveAs:</dt>
+          <dd style="margin-left: 1.5em" id="appendix-A.1-6.8">the key that receives it;<a href="#appendix-A.1-6.8" class="pilcrow">¶</a>
 </dd>
           <dd class="break"></dd>
-<dt id="appendix-A.1-6.9">note:</dt>
-          <dd style="margin-left: 1.5em" id="appendix-A.1-6.10">a reminder that the other fields describe the disk
+<dt id="appendix-A.1-6.9">stateBytesSha256:</dt>
+          <dd style="margin-left: 1.5em" id="appendix-A.1-6.10">SHA-256 of the inflated state;<a href="#appendix-A.1-6.10" class="pilcrow">¶</a>
+</dd>
+          <dd class="break"></dd>
+<dt id="appendix-A.1-6.11">note:</dt>
+          <dd style="margin-left: 1.5em" id="appendix-A.1-6.12">a reminder that the other fields describe the disk
           as carried, before the envelope's hop is appended; receiving
-          appends it.<a href="#appendix-A.1-6.10" class="pilcrow">¶</a>
+          appends it.<a href="#appendix-A.1-6.12" class="pilcrow">¶</a>
 </dd>
         <dd class="break"></dd>
 </dl>
@@ -3564,6 +3616,15 @@ colour = palette[diskId[0] mod 10]
           alice put her earlier label record back; label rule 4 fails at
           hop 2.<a href="#appendix-A.1-14.5" class="pilcrow">¶</a>
 </li>
+          <li class="normal" id="appendix-A.1-14.6">bad‑commitment.floppy: sent open; the hop is validly
+          signed and stamped, but one byte of the salt in the carried
+          details is changed, so they do not hash to its "commitment"
+          (<a href="#receiving" class="auto internal xref">Section 8.4</a>, step 5).<a href="#appendix-A.1-14.6" class="pilcrow">¶</a>
+</li>
+          <li class="normal" id="appendix-A.1-14.7">bad‑prev.floppy: sent open; the hop is validly signed and
+          stamped and its details hash to its "commitment", but their "prev"
+          is 32 zero bytes, not the carried disk's tip (<a href="#receiving" class="auto internal xref">Section 8.4</a>, step 5).<a href="#appendix-A.1-14.7" class="pilcrow">¶</a>
+</li>
         </ul>
 <p id="appendix-A.1-15">"badKeys" lists key texts that must be refused, each with "text"
         and "why": the neutral point, a point of order 2, a value that is not
@@ -3625,16 +3686,15 @@ colour = palette[diskId[0] mod 10]
 </dd>
         <dd class="break"></dd>
 <dt id="appendix-B-1.3">Linkability:</dt>
-        <dd style="margin-left: 1.5em" id="appendix-B-1.4">"prev" lets a carrier that sees two consecutive envelopes tell they
-        are the same disk, and equal hashes tell it the contents or label did
-        not change in between.<a href="#appendix-B-1.4" class="pilcrow">¶</a>
+        <dd style="margin-left: 1.5em" id="appendix-B-1.4">A carrier can tie envelopes to one disk only through the keys,
+        the claimed times and the sizes. Size also hints at how full a disk
+        is.<a href="#appendix-B-1.4" class="pilcrow">¶</a>
 </dd>
         <dd class="break"></dd>
 <dt id="appendix-B-1.5">Guess confirmation:</dt>
-        <dd style="margin-left: 1.5em" id="appendix-B-1.6">"volumeHash" is an unsalted hash, so a carrier that can guess a
-        disk's exact contents can confirm the guess. The hash of an empty
-        volume is a constant, so a blank disk is recognizable. Size also hints
-        at how full a disk is.<a href="#appendix-B-1.6" class="pilcrow">¶</a>
+        <dd style="margin-left: 1.5em" id="appendix-B-1.6">Every holder sees the details of each earlier hop, so a later
+        holder who can guess what a disk held at an earlier hand-off can
+        confirm the guess against that hop's volumeHash.<a href="#appendix-B-1.6" class="pilcrow">¶</a>
 </dd>
         <dd class="break"></dd>
 <dt id="appendix-B-1.7">At rest:</dt>

@@ -120,7 +120,8 @@ func swiftAndTheCommandLineReadEachOthersDisks() throws {
 
     // Swift signs the same point over twice; Swift and the CLI both see the fork and who made it.
     let twice = try again.send(mac, to: cliKey)
-    #expect(Forks.isForkPair(try Envelope.parse(open).hop!, try Envelope.parse(twice).hop!))
+    let twiceOpen = try again.send(mac, to: cliKey, options: SendOptions(sealed: false))
+    #expect(Forks.isForkPair(try Disk.readOpenTransit(open).hop, try Disk.readOpenTransit(twiceOpen).hop))
     try sh.write("second.to-cli.floppy", twice)
     try sh.floppy("receive", "second.to-cli.floppy", "--out", "second.floppy")
     let forkReport = try sh.floppy("fork", "again.floppy", "second.floppy", expectFailure: true)

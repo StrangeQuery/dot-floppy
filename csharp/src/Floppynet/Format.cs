@@ -1,7 +1,7 @@
 namespace Floppynet;
 
 /// <summary>
-/// Constants of format version 1.
+/// Constants of format version 2.
 /// Everything that carries the name (magic bytes, extension, key prefixes, domain tags) is in this file.
 /// </summary>
 public static class Format
@@ -16,14 +16,15 @@ public static class Format
     public static ReadOnlySpan<byte> Magic => [0x89, 0x46, 0x4C, 0x50, 0x0D, 0x0A, 0x1A, 0x0A];
 
     internal static ReadOnlySpan<byte> GenesisTag => "floppynet/genesis/v1\0"u8;
-    internal static ReadOnlySpan<byte> HopTag => "floppynet/hop/v1\0"u8;
+    internal static ReadOnlySpan<byte> HopTag => "floppynet/hop/v2\0"u8;
+    internal static ReadOnlySpan<byte> DetailsTag => "floppynet/details/v2\0"u8;
     internal static ReadOnlySpan<byte> LabelTag => "floppynet/label/v1\0"u8;
-    internal static ReadOnlySpan<byte> SealInfo => "floppynet/seal/v1"u8;
+    internal static ReadOnlySpan<byte> SealInfo => "floppynet/seal/v2"u8;
     /// <summary>Argon2id salt for stamps. Exactly 16 bytes.</summary>
-    internal static ReadOnlySpan<byte> StampSalt => "floppynet-stamp1"u8;
+    internal static ReadOnlySpan<byte> StampSalt => "floppynet-stamp2"u8;
 
     // ---- container ------------------------------------------------------------
-    public const byte Version = 1;
+    public const byte Version = 2;
     /// <summary>magic(8) version(1) flags(1) reserved(2) payloadLength(4)</summary>
     public const int HeaderSize = 16;
     public const byte FlagInTransit = 0x01;
@@ -60,9 +61,15 @@ public static class Format
     public const int SignatureSize = 64;
     /// <summary>maker(32) random(16) time(8) signature(64)</summary>
     public const int GenesisSize = 120;
-    /// <summary>prev(32) from(32) to(32) volumeHash(32) labelHash(32) time(8) nonce(8) signature(64)</summary>
-    public const int HopSize = 240;
+    /// <summary>from(32) to(32) commitment(32) time(8) nonce(8) signature(64)</summary>
+    public const int HopSize = 176;
     /// <summary>Everything in a hop before the signature. This is what is signed and what is stamped.</summary>
-    public const int HopSignedSize = 176;
-    public const int HopNonceOffset = 168;
+    public const int HopSignedSize = 112;
+    public const int HopCommitmentOffset = 64;
+    public const int HopTimeOffset = 96;
+    public const int HopNonceOffset = 104;
+    /// <summary>salt(32) prev(32) volumeHash(32) labelHash(32). The hop commits to them; they travel inside the payload.</summary>
+    public const int HopDetailsSize = 128;
+    /// <summary>A hop as the state stores it: hop(176) followed by its details(128).</summary>
+    public const int StoredHopSize = HopSize + HopDetailsSize;
 }

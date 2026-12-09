@@ -13,7 +13,7 @@ Expires: 10 June 2027
 
 Abstract
 
-   This document specifies the .floppy format, version 1.  A .floppy
+   This document specifies the .floppy format, version 2.  A .floppy
    file is a virtual 3.5-inch floppy disk: an object that holds one
    README and up to 224 attached files in 1,474,560 bytes, carries a
    320x320 picture as its label, and records in a signed chain every key
@@ -75,19 +75,20 @@ Table of Contents
    3.  Keys  . . . . . . . . . . . . . . . . . . . . . . . . . . . .   6
      3.1.  Key Text  . . . . . . . . . . . . . . . . . . . . . . . .   6
      3.2.  Valid Public Keys . . . . . . . . . . . . . . . . . . . .   7
-     3.3.  Valid Signatures  . . . . . . . . . . . . . . . . . . . .   7
+     3.3.  Valid Signatures  . . . . . . . . . . . . . . . . . . . .   8
      3.4.  The Same Key Seals  . . . . . . . . . . . . . . . . . . .   8
    4.  File Layout . . . . . . . . . . . . . . . . . . . . . . . . .   8
-     4.1.  Header  . . . . . . . . . . . . . . . . . . . . . . . . .   8
+     4.1.  Header  . . . . . . . . . . . . . . . . . . . . . . . . .   9
      4.2.  Three States  . . . . . . . . . . . . . . . . . . . . . .   9
-     4.3.  Deflated State  . . . . . . . . . . . . . . . . . . . . .   9
+     4.3.  Deflated State  . . . . . . . . . . . . . . . . . . . . .  10
    5.  Sealing . . . . . . . . . . . . . . . . . . . . . . . . . . .  10
    6.  State . . . . . . . . . . . . . . . . . . . . . . . . . . . .  11
      6.1.  Genesis (120 Bytes) . . . . . . . . . . . . . . . . . . .  11
-     6.2.  Hop (240 Bytes) . . . . . . . . . . . . . . . . . . . . .  11
-     6.3.  Stamp . . . . . . . . . . . . . . . . . . . . . . . . . .  12
-     6.4.  Label (307,328 Bytes) . . . . . . . . . . . . . . . . . .  13
-     6.5.  Volume  . . . . . . . . . . . . . . . . . . . . . . . . .  14
+     6.2.  Hop (176 Bytes) . . . . . . . . . . . . . . . . . . . . .  12
+     6.3.  Hop Details (128 Bytes) . . . . . . . . . . . . . . . . .  12
+     6.4.  Stamp . . . . . . . . . . . . . . . . . . . . . . . . . .  12
+     6.5.  Label (307,328 Bytes) . . . . . . . . . . . . . . . . . .  13
+     6.6.  Volume  . . . . . . . . . . . . . . . . . . . . . . . . .  14
    7.  The README  . . . . . . . . . . . . . . . . . . . . . . . . .  15
      7.1.  What a Reader Shows . . . . . . . . . . . . . . . . . . .  15
      7.2.  Rules for Readers . . . . . . . . . . . . . . . . . . . .  16
@@ -105,7 +106,6 @@ Table of Contents
      9.1.  Armored Text  . . . . . . . . . . . . . . . . . . . . . .  22
      9.2.  Zip . . . . . . . . . . . . . . . . . . . . . . . . . . .  23
      9.3.  Telling Them Apart  . . . . . . . . . . . . . . . . . . .  23
-   10. Application Conventions . . . . . . . . . . . . . . . . . . .  23
 
 
 
@@ -114,32 +114,33 @@ Whittington               Expires 10 June 2027                  [Page 2]
 Internet-Draft               .floppy Format                December 2026
 
 
-     10.1.  Shell Colour . . . . . . . . . . . . . . . . . . . . . .  23
+   10. Application Conventions . . . . . . . . . . . . . . . . . . .  23
+     10.1.  Shell Colour . . . . . . . . . . . . . . . . . . . . . .  24
      10.2.  Model  . . . . . . . . . . . . . . . . . . . . . . . . .  24
-     10.3.  Around the Format  . . . . . . . . . . . . . . . . . . .  24
+     10.3.  Around the Format  . . . . . . . . . . . . . . . . . . .  25
    11. Security Considerations . . . . . . . . . . . . . . . . . . .  25
      11.1.  What a Carrier Sees  . . . . . . . . . . . . . . . . . .  25
      11.2.  Sealing  . . . . . . . . . . . . . . . . . . . . . . . .  25
-     11.3.  Duplicates Are Detected, Not Prevented . . . . . . . . .  25
+     11.3.  Duplicates Are Detected, Not Prevented . . . . . . . . .  26
      11.4.  Key Substitution . . . . . . . . . . . . . . . . . . . .  26
      11.5.  Stamps as a Cost . . . . . . . . . . . . . . . . . . . .  26
-     11.6.  Signature Strictness . . . . . . . . . . . . . . . . . .  26
-     11.7.  Decompression and Parsing Limits . . . . . . . . . . . .  26
+     11.6.  Signature Strictness . . . . . . . . . . . . . . . . . .  27
+     11.7.  Decompression and Parsing Limits . . . . . . . . . . . .  27
      11.8.  The README Never Fetches or Runs Anything  . . . . . . .  27
-     11.9.  Links  . . . . . . . . . . . . . . . . . . . . . . . . .  27
-     11.10. Attachment Names . . . . . . . . . . . . . . . . . . . .  27
-     11.11. Key Loss and Compromise  . . . . . . . . . . . . . . . .  28
-     11.12. Other Properties . . . . . . . . . . . . . . . . . . . .  28
-   12. Privacy Considerations  . . . . . . . . . . . . . . . . . . .  28
+     11.9.  Links  . . . . . . . . . . . . . . . . . . . . . . . . .  28
+     11.10. Attachment Names . . . . . . . . . . . . . . . . . . . .  28
+     11.11. Key Loss and Compromise  . . . . . . . . . . . . . . . .  29
+     11.12. Other Properties . . . . . . . . . . . . . . . . . . . .  29
+   12. Privacy Considerations  . . . . . . . . . . . . . . . . . . .  29
    13. IANA Considerations . . . . . . . . . . . . . . . . . . . . .  29
-   14. References  . . . . . . . . . . . . . . . . . . . . . . . . .  30
-     14.1.  Normative References . . . . . . . . . . . . . . . . . .  30
+   14. References  . . . . . . . . . . . . . . . . . . . . . . . . .  31
+     14.1.  Normative References . . . . . . . . . . . . . . . . . .  31
      14.2.  Informative References . . . . . . . . . . . . . . . . .  32
-   Appendix A.  Test Vectors . . . . . . . . . . . . . . . . . . . .  32
+   Appendix A.  Test Vectors . . . . . . . . . . . . . . . . . . . .  33
      A.1.  Disk Vectors  . . . . . . . . . . . . . . . . . . . . . .  33
-     A.2.  RTF Vectors . . . . . . . . . . . . . . . . . . . . . . .  36
-   Appendix B.  Known Properties . . . . . . . . . . . . . . . . . .  36
-   Author's Address  . . . . . . . . . . . . . . . . . . . . . . . .  37
+     A.2.  RTF Vectors . . . . . . . . . . . . . . . . . . . . . . .  37
+   Appendix B.  Known Properties . . . . . . . . . . . . . . . . . .  37
+   Author's Address  . . . . . . . . . . . . . . . . . . . . . . . .  38
 
 1.  Introduction
 
@@ -164,7 +165,6 @@ Internet-Draft               .floppy Format                December 2026
 
 
 
-
 Whittington               Expires 10 June 2027                  [Page 3]
 
 Internet-Draft               .floppy Format                December 2026
@@ -172,10 +172,12 @@ Internet-Draft               .floppy Format                December 2026
 
    Each hand-off is a "hop": a record signed by the current holder that
    names the next holder and commits to the disk's contents and label.
-   Each hop carries a stamp, a proof of work over the hop, so that
-   sending in bulk is not free.  Two hops from the same point prove that
-   the holder handed the disk over twice.  Such duplicates are detected,
-   not prevented.
+   The commitment is salted and its opening travels inside the seal, so
+   the outside of a sealed disk shows who sent it to whom and nothing
+   about what it holds.  Each hop carries a stamp, a proof of work over
+   the hop, so that sending in bulk is not free.  Two hops from the same
+   point prove that the holder handed the disk over twice.  Such
+   duplicates are detected, not prevented.
 
    This document is enough to build a reader and a writer.  Test vectors
    are described in Appendix A: disk files with every value a new
@@ -199,15 +201,15 @@ Internet-Draft               .floppy Format                December 2026
 
    *  Bit strings are read most significant bit first within each byte:
       the base32 of key text (Section 3.1) packs bits as [RFC4648] does,
-      and the leading zero bits of a stamp (Section 6.3) are counted
+      and the leading zero bits of a stamp (Section 6.4) are counted
       from the most significant bit of byte 0.
 
    *  Byte values written as two digits, such as 00, 03, FF or the
       magic, are hexadecimal.
 
    *  "||" is concatenation.  "X[a..b]" is the bytes of X from offset a
-      up to, but not including, offset b; "bytes 0..176" of a record are
-      its first 176 bytes.
+      up to, but not including, offset b; "bytes 0..112" of a record are
+      its first 112 bytes.
 
    *  Hash: SHA-256 [FIPS180-4].  Signatures: Ed25519 [RFC8032].  Key
       agreement: X25519 [RFC7748].
@@ -217,14 +219,14 @@ Internet-Draft               .floppy Format                December 2026
 
    *  Stamp: Argon2id [RFC9106], version 0x13.
 
-   *  Compression: raw DEFLATE [RFC1951].
-
 
 
 Whittington               Expires 10 June 2027                  [Page 4]
 
 Internet-Draft               .floppy Format                December 2026
 
+
+   *  Compression: raw DEFLATE [RFC1951].
 
    *  "Malformed" means that a reader MUST refuse the whole file.
 
@@ -237,7 +239,7 @@ Internet-Draft               .floppy Format                December 2026
 2.3.  Strings and Tags
 
    Quoted strings are ASCII. tag("...") means the string followed by one
-   zero byte; a quoted string without tag has no zero byte.  Three
+   zero byte; a quoted string without tag has no zero byte.  Four
    strings are tags; the sealing info and the stamp salt are not.  These
    strings are part of the bytes of the format and are used exactly as
    listed.  The lengths of the tags include their zero byte.
@@ -247,13 +249,15 @@ Internet-Draft               .floppy Format                December 2026
      +=======================+=============================+========+
      | Genesis signature     | tag("floppynet/genesis/v1") | 21     |
      +-----------------------+-----------------------------+--------+
-     | Hop signature         | tag("floppynet/hop/v1")     | 17     |
+     | Hop signature         | tag("floppynet/hop/v2")     | 17     |
+     +-----------------------+-----------------------------+--------+
+     | Hop details           | tag("floppynet/details/v2") | 21     |
      +-----------------------+-----------------------------+--------+
      | Label signature       | tag("floppynet/label/v1")   | 19     |
      +-----------------------+-----------------------------+--------+
-     | Sealing (HKDF info)   | "floppynet/seal/v1"         | 17     |
+     | Sealing (HKDF info)   | "floppynet/seal/v2"         | 17     |
      +-----------------------+-----------------------------+--------+
-     | Stamp (Argon2id salt) | "floppynet-stamp1"          | 16     |
+     | Stamp (Argon2id salt) | "floppynet-stamp2"          | 16     |
      +-----------------------+-----------------------------+--------+
 
                     Table 1: Domain-Separation Strings
@@ -266,14 +270,10 @@ Internet-Draft               .floppy Format                December 2026
    Maker:  The key that signed a disk's genesis record.
 
    Hop:  A signed record of one hand-off from one key to another
-      (Section 6.2).
+      (Section 6.2).  Its details (Section 6.3) are kept beside it
+      inside the state.
 
    Holder:  The "to" key of a disk's last hop, or the maker if the disk
-      has no hops (Section 8.1).
-
-   Disk ID:  SHA-256 of the 120-byte genesis record (Section 6.1).
-
-   Tip:  The hash of a disk's last hop, or the disk ID if the disk has
 
 
 
@@ -282,7 +282,12 @@ Whittington               Expires 10 June 2027                  [Page 5]
 Internet-Draft               .floppy Format                December 2026
 
 
-      no hops.  The next hop's "prev" is the tip.
+      has no hops (Section 8.1).
+
+   Disk ID:  SHA-256 of the 120-byte genesis record (Section 6.1).
+
+   Tip:  The hash of a disk's last hop, or the disk ID if the disk has
+      no hops.  The next hop's details carry the tip as "prev".
 
    At rest:  A file that holds a disk in its holder's keeping, with no
       hop on the outside.
@@ -326,17 +331,16 @@ Internet-Draft               .floppy Format                December 2026
 
                         Table 2: Key Text Prefixes
 
-   The base32 packs the 34 bytes most significant bit first, as
-   [RFC4648] does, so the 3 spare bits are the low bits of the last
-   character.
-
-
 
 
 Whittington               Expires 10 June 2027                  [Page 6]
 
 Internet-Draft               .floppy Format                December 2026
 
+
+   The base32 packs the 34 bytes most significant bit first, as
+   [RFC4648] does, so the 3 spare bits are the low bits of the last
+   character.
 
    Reading key text:
 
@@ -379,12 +383,8 @@ Internet-Draft               .floppy Format                December 2026
    is read (Section 8.2), so a signature is never verified against a key
    that is not valid.
 
-3.3.  Valid Signatures
 
-   A valid signature is pure Ed25519 (no context, no prehash) by
-   [RFC8032], read strictly:
 
-   1.  It is 64 bytes, R || S.
 
 
 
@@ -393,6 +393,13 @@ Whittington               Expires 10 June 2027                  [Page 7]
 
 Internet-Draft               .floppy Format                December 2026
 
+
+3.3.  Valid Signatures
+
+   A valid signature is pure Ed25519 (no context, no prehash) by
+   [RFC8032], read strictly:
+
+   1.  It is 64 bytes, R || S.
 
    2.  S is below L.
 
@@ -431,17 +438,10 @@ Internet-Draft               .floppy Format                December 2026
 
    header    16   magic(8) version(1) flags(1) reserved(2)
                   payloadLength(u32)
-   hop      240   present only when in transit
+   hop      176   present only when in transit
    payload        payloadLength bytes, to the end of the file
 
-4.1.  Header
 
-   offset  size  field
-        0     8  magic          89 46 4C 50 0D 0A 1A 0A
-        8     1  version        1
-        9     1  flags          bit 0 = in transit, bit 1 = sealed
-       10     2  reserved       zero
-       12     4  payloadLength  u32
 
 
 
@@ -450,9 +450,18 @@ Whittington               Expires 10 June 2027                  [Page 8]
 Internet-Draft               .floppy Format                December 2026
 
 
+4.1.  Header
+
+   offset  size  field
+        0     8  magic          89 46 4C 50 0D 0A 1A 0A
+        8     1  version        2
+        9     1  flags          bit 0 = in transit, bit 1 = sealed
+       10     2  reserved       zero
+       12     4  payloadLength  u32
+
    *  Sealed requires in transit.
 
-   *  The file length MUST equal 16 + (240 if in transit) +
+   *  The file length MUST equal 16 + (176 if in transit) +
       payloadLength.
 
    A reader checks, in this order:
@@ -485,6 +494,18 @@ Internet-Draft               .floppy Format                December 2026
 
                             Table 3: File States
 
+
+
+
+
+
+
+
+Whittington               Expires 10 June 2027                  [Page 9]
+
+Internet-Draft               .floppy Format                December 2026
+
+
 4.3.  Deflated State
 
    "Deflated" is a raw DEFLATE stream [RFC1951], with no zlib [RFC1950]
@@ -496,16 +517,8 @@ Internet-Draft               .floppy Format                December 2026
    over after the volume is malformed.
 
    A reader MUST bound how much it inflates by its own ceiling on hops
-   (Appendix B) and the volume's limits (Section 6.5).  The generating
+   (Appendix B) and the volume's limits (Section 6.6).  The generating
    implementation does this by reading the state from the inflating
-
-
-
-Whittington               Expires 10 June 2027                  [Page 9]
-
-Internet-Draft               .floppy Format                December 2026
-
-
    stream as it goes: it refuses a hopCount above its ceiling before
    reading any hop, a readmeLength above 1,474,560 before reading the
    README, and a running total of README and data lengths above
@@ -528,16 +541,26 @@ Internet-Draft               .floppy Format                December 2026
                      refuse if all zero
    key             = HKDF-SHA256(ikm  = shared,
                                  salt = ephemeral.public || recipientX,
-                                 info = "floppynet/seal/v1"
+                                 info = "floppynet/seal/v2"
                                         (17 bytes, no zero byte),
                                  length = 32)
    ciphertext||tag = ChaCha20-Poly1305(key,
                                  nonce = 12 zero bytes,
-                                 aad   = header(16) || hop(240),
+                                 aad   = header(16) || hop(176),
                                  plaintext = deflated state)
    payload         = ephemeral.public(32) || ciphertext || tag(16)
 
    A sender MUST refuse to seal if "shared" is all zero.
+
+
+
+
+
+
+Whittington               Expires 10 June 2027                 [Page 10]
+
+Internet-Draft               .floppy Format                December 2026
+
 
    The recipient computes shared = X25519(own X25519 secret,
    ephemeral.public), MUST refuse it if all zero, and derives the same
@@ -551,16 +574,6 @@ Internet-Draft               .floppy Format                December 2026
 
    A sealed payload shorter than 48 bytes is malformed.  This is found
    when the payload is opened (Section 8.2).
-
-
-
-
-
-
-Whittington               Expires 10 June 2027                 [Page 10]
-
-Internet-Draft               .floppy Format                December 2026
-
 
    The ephemeral public key is decoded as [RFC7748] specifies for X25519
    inputs: the top bit of the last byte is masked, and a value of u at
@@ -579,13 +592,15 @@ Internet-Draft               .floppy Format                December 2026
 
    genesis     120
    hopCount      4   u32
-   hops        240 each, oldest first
+   hops        304 each, oldest first: hop(176) || details(128)
+   details     128   only in transit: the envelope's hop's details
    label   307,328
    volume          variable, to the end
 
    For a disk in transit, "hops" are the hops before the one on the
-   envelope.  The recipient appends the envelope's hop on receipt.  A
-   disk at rest holds all its hops.
+   envelope, and "details" are the envelope's hop's details.  The
+   recipient appends the envelope's hop with those details on receipt.
+   A disk at rest holds all its hops and has no separate "details".
 
 6.1.  Genesis (120 Bytes)
 
@@ -596,21 +611,6 @@ Internet-Draft               .floppy Format                December 2026
        56  signature    64   by maker over
                              tag("floppynet/genesis/v1") || bytes 0..56
 
-   The disk ID is SHA-256(genesis), over all 120 bytes.  Making a disk
-   is free.
-
-6.2.  Hop (240 Bytes)
-
-
-
-
-
-
-
-
-
-
-
 
 
 Whittington               Expires 10 June 2027                 [Page 11]
@@ -618,53 +618,53 @@ Whittington               Expires 10 June 2027                 [Page 11]
 Internet-Draft               .floppy Format                December 2026
 
 
+   The disk ID is SHA-256(genesis), over all 120 bytes.  Making a disk
+   is free.
+
+6.2.  Hop (176 Bytes)
+
    offset  field       size
-        0  prev          32   hash of the previous hop, or the
+        0  from          32
+       32  to            32
+       64  commitment    32   SHA-256(tag("floppynet/details/v2") ||
+                                      details), over the hop's
+                              128-byte details (Section 6.3)
+       96  time           8   sender's claim
+      104  nonce          8   the stamp
+      112  signature     64   by from over
+                              tag("floppynet/hop/v2") || bytes 0..112
+
+   A hop's hash is SHA-256 of all 176 bytes. "to" may equal "from".
+
+   A sender makes the details, fills in the hop up to the nonce, finds a
+   nonce that makes the stamp valid (Section 6.4), and then signs.  The
+   nonce is any 8 bytes; checkers only hash them.
+
+6.3.  Hop Details (128 Bytes)
+
+   offset  field       size
+        0  salt          32   random, fresh for every hop
+       32  prev          32   hash of the previous hop, or the
                               disk ID for the first hop
-       32  from          32
-       64  to            32
-       96  volumeHash    32   SHA-256 of the serialized volume as sent
-      128  labelHash     32   SHA-256 of the whole 307,328-byte label
+       64  volumeHash    32   SHA-256 of the serialized volume as sent
+       96  labelHash     32   SHA-256 of the whole 307,328-byte label
                               record as sent
-      160  time           8   sender's claim
-      168  nonce          8   the stamp
-      176  signature     64   by from over
-                              tag("floppynet/hop/v1") || bytes 0..176
 
-   A hop's hash is SHA-256 of all 240 bytes. "to" may equal "from".
+   The details say which disk state the hop hands over.  The hop commits
+   to them through "commitment", and they travel inside the payload, so
+   on a sealed disk only the recipient and later holders see them.  A
+   sender MUST take the salt from a cryptographically secure random
+   source and MUST NOT reuse it: without it, anyone who can guess the
+   contents could check the guess against the commitment.
 
-   A sender fills in everything up to the nonce, finds a nonce that
-   makes the stamp valid (Section 6.3), and then signs.  The nonce is
-   any 8 bytes; checkers only hash them.
-
-6.3.  Stamp
+6.4.  Stamp
 
    Sending costs compute, so that bulk sending is not free.
 
-   h = Argon2id(password = hop bytes 0..176, the nonce included,
-                salt     = "floppynet-stamp1"
-                           (16 bytes, no zero byte),
-                memory   = 32,768 KiB,
-                passes   = 1,
-                lanes    = 1,
-                output   = 32 bytes,
-                no secret, no associated data, version 0x13)
 
-   In the terms of [RFC9106], the hop bytes are the message P and
-   "floppynet-stamp1" is the nonce S; the optional secret value K and
-   associated data X are empty.  Some Argon2 libraries name their
-   password argument "secret"; that argument takes P.
 
-   The stamp is valid if h begins with at least 5 zero bits, counted
-   from the most significant bit of byte 0.  A sender tries nonces until
-   it is; a checker computes one hash.  The stamp is bound to this disk
-   state, this sender and this recipient, because all of them are in the
-   hashed bytes.
 
-   The memory size and the bit count are provisional values: they have
-   not been tuned for real phones.  A memory-hard stamp costs the
-   checker one hash too, so checking is only 2^bits times cheaper than
-   sending.
+
 
 
 
@@ -674,6 +674,31 @@ Whittington               Expires 10 June 2027                 [Page 12]
 Internet-Draft               .floppy Format                December 2026
 
 
+   h = Argon2id(password = hop bytes 0..112, the nonce included,
+                salt     = "floppynet-stamp2"
+                           (16 bytes, no zero byte),
+                memory   = 32,768 KiB,
+                passes   = 1,
+                lanes    = 1,
+                output   = 32 bytes,
+                no secret, no associated data, version 0x13)
+
+   In the terms of [RFC9106], the hop bytes are the message P and
+   "floppynet-stamp2" is the nonce S; the optional secret value K and
+   associated data X are empty.  Some Argon2 libraries name their
+   password argument "secret"; that argument takes P.
+
+   The stamp is valid if h begins with at least 5 zero bits, counted
+   from the most significant bit of byte 0.  A sender tries nonces until
+   it is; a checker computes one hash.  The stamp is bound to this disk
+   state, this sender and this recipient, because the hashed bytes hold
+   the sender, the recipient and the commitment to the details.
+
+   The memory size and the bit count are provisional values: they have
+   not been tuned for real phones.  A memory-hard stamp costs the
+   checker one hash too, so checking is only 2^bits times cheaper than
+   sending.
+
    How a sender searches for a nonce is its own business.  The
    generating implementation starts from 8 random bytes and counts, as a
    little-endian 64-bit integer that wraps.  A counter has to carry
@@ -681,7 +706,7 @@ Internet-Draft               .floppy Format                December 2026
    and with 5 bits required roughly one send in 3,400 needs more than
    that.
 
-6.4.  Label (307,328 Bytes)
+6.5.  Label (307,328 Bytes)
 
    pixels    307,200   320 x 320, 3 bytes (R, G, B) a pixel,
                        left to right, rows top to bottom
@@ -696,6 +721,14 @@ Internet-Draft               .floppy Format                December 2026
    writer sets it to the tip at the time the label is set.  Validity
    (Section 8.3, rules 3 and 4) accepts any hop whose "to" is the
    setter, provided every later hop carries the label unchanged.
+
+
+
+
+Whittington               Expires 10 June 2027                 [Page 13]
+
+Internet-Draft               .floppy Format                December 2026
+
 
    Every disk has a signed label from the start.  Making a disk sets its
    first label: the maker is the setter and setAt is the disk ID.  Its
@@ -720,23 +753,13 @@ Internet-Draft               .floppy Format                December 2026
    continue upward from it, as the sticker does before it is folded
    over.  The format does not name a colour space for the pixels.
 
-
-
-
-
-
-Whittington               Expires 10 June 2027                 [Page 13]
-
-Internet-Draft               .floppy Format                December 2026
-
-
    There is one label operation: set.  Drawing on a label is, at this
    level, peeling it off and sticking on an edited copy.  A label is
    always attributed whole to the key that last set it.  Only the holder
    sets a label, and the holder sets it at the current tip.  This is a
    rule for writers; readers check rules 3 and 4 of Section 8.3.
 
-6.5.  Volume
+6.6.  Volume
 
    What is on the disk: one README and the files attached to it.  There
    are no folders.
@@ -755,6 +778,13 @@ Internet-Draft               .floppy Format                December 2026
 
    *  readmeLength plus the data lengths sum to at most 1,474,560 bytes.
       Names and timestamps are not counted.
+
+
+
+Whittington               Expires 10 June 2027                 [Page 14]
+
+Internet-Draft               .floppy Format                December 2026
+
 
    *  At most 224 attachments.
 
@@ -775,16 +805,6 @@ Internet-Draft               .floppy Format                December 2026
    *  Attachments are strictly ascending by raw name bytes (compared as
       unsigned bytes, a name that is a prefix of another sorting first),
       which also rules out duplicates.
-
-
-
-
-
-
-Whittington               Expires 10 June 2027                 [Page 14]
-
-Internet-Draft               .floppy Format                December 2026
-
 
    Names are compared as bytes; this version does not normalize Unicode.
    Someone who wants folders attaches an archive.  A reader MUST check
@@ -812,26 +832,6 @@ Internet-Draft               .floppy Format                December 2026
 7.1.  What a Reader Shows
 
    A reader MUST show:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 
@@ -1107,7 +1107,7 @@ Internet-Draft               .floppy Format                December 2026
    the header checks (Section 4.1), the length of every record, every
    key (Section 3.2), the hopCount against the reader's ceiling, the
    inflation rules (Section 4.3), and every limit and rule of the volume
-   and README (Section 6.5, Section 7).  A file that fails any of these
+   and README (Section 6.6, Section 7).  A file that fails any of these
    while being read is malformed, and is refused before any signature or
    stamp is checked.  The ordered checks in Section 8.3 and Section 8.4
    apply to a file that parses; the order fixes which failure is
@@ -1134,8 +1134,9 @@ Internet-Draft               .floppy Format                December 2026
 
    1.  The genesis signature verifies.
 
-   2.  For each hop in order: "prev" equals the hash of the hop before
-       it (the disk ID for the first); "from" equals the holder at that
+   2.  For each hop in order: its "commitment" equals the hash of its
+       details; the details' "prev" equals the hash of the hop before it
+       (the disk ID for the first); "from" equals the holder at that
        point; the signature verifies; the stamp is valid (subject to
        Section 8.5).
 
@@ -1144,11 +1145,12 @@ Internet-Draft               .floppy Format                December 2026
        disk ID, or otherwise that hop's "to".
 
    4.  Every hop after the one named by setAt (every hop, if setAt is
-       the disk ID) has labelHash equal to the hash of the label record.
-       This is what makes "set by a holder three back, untouched since"
-       a checked claim: an old label record put back later fails here.
+       the disk ID) has details whose labelHash equals the hash of the
+       label record.  This is what makes "set by a holder three back,
+       untouched since" a checked claim: an old label record put back
+       later fails here.
 
-   5.  The volume obeys its limits and its rules (Section 6.5,
+   5.  The volume obeys its limits and its rules (Section 6.6,
        Section 7).
 
    To load a disk at rest, a reader parses the header; refuses a file in
@@ -1171,8 +1173,6 @@ Internet-Draft               .floppy Format                December 2026
 
 
 
-
-
 Whittington               Expires 10 June 2027                 [Page 21]
 
 Internet-Draft               .floppy Format                December 2026
@@ -1185,11 +1185,13 @@ Internet-Draft               .floppy Format                December 2026
 
    4.  The carried disk is a valid disk (Section 8.3, rules 1 to 4).
 
-   5.  The hop has "prev" equal to the carried disk's tip and "from"
-       equal to its holder, and its two hashes match the carried volume
-       and label.
+   5.  The carried details hash to the hop's "commitment"; their "prev"
+       equals the carried disk's tip; the hop's "from" equals the
+       carried disk's holder; and their two hashes match the carried
+       volume and label.
 
-   Then the hop is appended, and the recipient is the holder.
+   Then the hop and its details are appended, and the recipient is the
+   holder.
 
 8.5.  Which Stamps Are Checked
 
@@ -1199,12 +1201,14 @@ Internet-Draft               .floppy Format                December 2026
 
 8.6.  Forks
 
-   Two different hops with the same "prev", both validly signed by the
-   same "from", prove that key signed the disk over twice.  The pair is
+   Two different hops whose details have the same "prev", both validly
+   signed by the same "from" and each matching its details, prove that
+   key signed the disk over twice.  The two hops with their details are
    the whole proof: stamps play no part in it, and "different" means
-   that the 240 bytes differ.  Forks cannot be prevented, since that
-   would need everyone to agree on one history.  They can only be shown.
-   What to do on finding one is the application's business.
+   that the 176 bytes of the hops differ.  Forks cannot be prevented,
+   since that would need everyone to agree on one history.  They can
+   only be shown.  What to do on finding one is the application's
+   business.
 
 9.  Wrappers
 
@@ -1220,10 +1224,6 @@ Internet-Draft               .floppy Format                December 2026
    a line feed.  It is ASCII, so it reads the same in any text encoding
    that extends ASCII:
 
-   -----BEGIN FLOPPY-----
-   iUZMUA0KGgoBAwAA...
-   -----END FLOPPY-----
-
 
 
 
@@ -1233,6 +1233,10 @@ Whittington               Expires 10 June 2027                 [Page 22]
 
 Internet-Draft               .floppy Format                December 2026
 
+
+   -----BEGIN FLOPPY-----
+   iUZMUA0KGgoBAwAA...
+   -----END FLOPPY-----
 
    A reader finds the first begin marker line shown above anywhere in
    the text and the first end marker line after it, and ignores every
@@ -1274,13 +1278,9 @@ Internet-Draft               .floppy Format                December 2026
    This section is not normative.  It records conventions that let
    applications present the same disk the same way.
 
-10.1.  Shell Colour
 
-   A disk's plastic colour is not stored.  It is picked from the disk
-   ID, so the same disk is the same colour for everyone who ever holds
-   it:
 
-   colour = palette[diskId[0] mod 10]
+
 
 
 
@@ -1289,6 +1289,14 @@ Whittington               Expires 10 June 2027                 [Page 23]
 
 Internet-Draft               .floppy Format                December 2026
 
+
+10.1.  Shell Colour
+
+   A disk's plastic colour is not stored.  It is picked from the disk
+   ID, so the same disk is the same colour for everyone who ever holds
+   it:
+
+   colour = palette[diskId[0] mod 10]
 
                       +=======+==========+=========+
                       | Index | Name     | sRGB    |
@@ -1328,14 +1336,6 @@ Internet-Draft               .floppy Format                December 2026
       |  diskette.glb, has a material named "Label" that takes the label
       |  in this way.
 
-10.3.  Around the Format
-
-   What happens around the format is up to applications: where disks are
-   kept, a contact list, holding a disk from an unknown key at the door,
-   erasing and reusing a disk, taking back a send that never arrived,
-   and that sending removes the sender's copy.
-
-
 
 
 
@@ -1346,14 +1346,24 @@ Whittington               Expires 10 June 2027                 [Page 24]
 Internet-Draft               .floppy Format                December 2026
 
 
+10.3.  Around the Format
+
+   What happens around the format is up to applications: where disks are
+   kept, a contact list, holding a disk from an unknown key at the door,
+   erasing and reusing a disk, taking back a send that never arrived,
+   and that sending removes the sender's copy.
+
 11.  Security Considerations
 
 11.1.  What a Carrier Sees
 
    On a sealed disk, a carrier sees the sender's key, the recipient's
-   key, the claimed time, the nonce, "prev", the two hashes, and the
-   file size.  The label, the contents and all earlier history are
-   inside the seal.
+   key, the claimed time, the nonce, the commitment, and the file size.
+   The hop's details, the label, the contents and all earlier history
+   are inside the seal.  The commitment hides the details behind a fresh
+   random salt, so a carrier cannot check a guess at the contents
+   against it, and two envelopes of the same disk share nothing on the
+   outside but keys.
 
    A disk sent open (flags 01) shows its whole state to anyone who
    handles the file.  A disk at rest is not encrypted by this format;
@@ -1371,25 +1381,15 @@ Internet-Draft               .floppy Format                December 2026
 
    The seal itself does not authenticate the sender: anyone can encrypt
    to a recipient's key.  What binds the contents to the sender is the
-   hop's signature, which covers the hashes of the volume and the label,
-   together with the receiving checks of Section 8.4, which require the
-   carried disk to match those hashes and to have the hop's sender as
-   its holder.
+   hop's signature, which covers the commitment to the details, and
+   through them the previous hop and the hashes of the volume and the
+   label, together with the receiving checks of Section 8.4, which
+   require the carried details to match the commitment, the carried disk
+   to match their hashes, and the hop's sender to be its holder.
 
-11.3.  Duplicates Are Detected, Not Prevented
 
-   Nothing stops a holder from keeping a copy of a file after sending
-   it, sending the same disk to two keys, or signing the same hand-off
-   twice.  Preventing this would need everyone to agree on one history,
-   which needs a central party.  Instead, two hops with the same "prev"
-   validly signed by the same "from" are a self-contained proof that the
-   key signed the disk over twice (Section 8.6).  Whoever comes to see
-   both branches can show who forked the disk.  An honest application
-   deletes its copy on send.
 
-   Taking back a send needs nothing in the format: if the file never
-   reached anyone, discarding the unsent hop leaves the sender the
-   holder.  If it did arrive, a later send from the old tip is a fork.
+
 
 
 
@@ -1401,6 +1401,23 @@ Whittington               Expires 10 June 2027                 [Page 25]
 
 Internet-Draft               .floppy Format                December 2026
 
+
+11.3.  Duplicates Are Detected, Not Prevented
+
+   Nothing stops a holder from keeping a copy of a file after sending
+   it, sending the same disk to two keys, or signing the same hand-off
+   twice.  Preventing this would need everyone to agree on one history,
+   which needs a central party.  Instead, two hops whose details have
+   the same "prev", validly signed by the same "from", are a self-
+   contained proof that the key signed the disk over twice
+   (Section 8.6).  Whoever comes to hold both branches, or otherwise
+   sees both hops with their details, can show who forked the disk.  A
+   carrier with two sealed envelopes cannot, since the details are
+   inside the seals.  An honest application deletes its copy on send.
+
+   Taking back a send needs nothing in the format: if the file never
+   reached anyone, discarding the unsent hop leaves the sender the
+   holder.  If it did arrive, a later send from the old tip is a fork.
 
 11.4.  Key Substitution
 
@@ -1416,7 +1433,7 @@ Internet-Draft               .floppy Format                December 2026
    The stamp makes each hop cost a few seconds of memory-hard compute,
    so that bulk sending is not economical.  It does not authenticate
    anyone and does not stop a determined sender; it only prices sending.
-   The parameters (Section 6.3) are provisional.
+   The parameters (Section 6.4) are provisional.
 
    Because the stamp is memory-hard, checking one also costs one
    Argon2id evaluation with 32 MiB of memory.  A disk with a long chain
@@ -1426,6 +1443,20 @@ Internet-Draft               .floppy Format                December 2026
    checks the envelope's signature and stamp before decrypting or
    inflating anything (Section 8.4), so junk addressed to it costs one
    signature check and one stamp check to refuse.
+
+
+
+
+
+
+
+
+
+
+Whittington               Expires 10 June 2027                 [Page 26]
+
+Internet-Draft               .floppy Format                December 2026
+
 
 11.6.  Signature Strictness
 
@@ -1450,14 +1481,6 @@ Internet-Draft               .floppy Format                December 2026
    ceiling, one label record, and the largest volume (a 4-byte README
    length, a 2-byte count, 224 entries of at most 1 + 255 + 8 + 4 bytes,
    and 1,474,560 bytes of README and data).  A reader bounds inflation
-
-
-
-Whittington               Expires 10 June 2027                 [Page 26]
-
-Internet-Draft               .floppy Format                December 2026
-
-
    by that (Section 4.3) and refuses lengths beyond the limits as it
    reads them, before allocating for them.  The format leaves the chain
    length unbounded; the generating implementation refuses more than
@@ -1482,6 +1505,15 @@ Internet-Draft               .floppy Format                December 2026
    them can show a README differently from the way another reader shows
    it.
 
+
+
+
+
+Whittington               Expires 10 June 2027                 [Page 27]
+
+Internet-Draft               .floppy Format                December 2026
+
+
 11.9.  Links
 
    Only http, https and mailto links are live, and only when their
@@ -1493,7 +1525,7 @@ Internet-Draft               .floppy Format                December 2026
 11.10.  Attachment Names
 
    An attachment's name is chosen by whoever wrote the disk, and the
-   name rules (Section 6.5) allow far more than most file systems or
+   name rules (Section 6.6) allow far more than most file systems or
    users expect.  A name can hold:
 
    *  bidirectional controls such as U+202E RIGHT-TO-LEFT OVERRIDE,
@@ -1506,13 +1538,6 @@ Internet-Draft               .floppy Format                December 2026
    *  names reserved on Windows (CON, PRN, AUX, NUL, COM1 to COM9, LPT1
       to LPT9, with or without an extension) and characters Windows does
       not allow in file names (":", "*", "?", '"', "<", ">", "|");
-
-
-
-Whittington               Expires 10 June 2027                 [Page 27]
-
-Internet-Draft               .floppy Format                December 2026
-
 
    *  a leading dot, which hides a file on many systems, and trailing
       dots or spaces, which Windows removes;
@@ -1532,6 +1557,18 @@ Internet-Draft               .floppy Format                December 2026
    asking; show the name with bidirectional and invisible characters
    made visible or removed; and not choose how to open a file from a
    name that displays differently from its bytes.
+
+
+
+
+
+
+
+
+Whittington               Expires 10 June 2027                 [Page 28]
+
+Internet-Draft               .floppy Format                December 2026
+
 
 11.11.  Key Loss and Compromise
 
@@ -1555,32 +1592,22 @@ Internet-Draft               .floppy Format                December 2026
    The custody chain is permanent and travels inside every copy of the
    disk.  Every holder of a disk sees every earlier holder's public key,
    the times each sender claimed, and whether the contents or label
-   changed at each hand-off (from the hashes).  The label names the key
-   that set it.  Handing a disk on therefore discloses its whole history
-   to the recipient.  The chain shows public keys only, not names; but a
-   key that is known to belong to someone identifies them.
-
-
-
-
-
-
-Whittington               Expires 10 June 2027                 [Page 28]
-
-Internet-Draft               .floppy Format                December 2026
-
+   changed at each hand-off (from the hashes in the details).  The label
+   names the key that set it.  Handing a disk on therefore discloses its
+   whole history to the recipient.  The chain shows public keys only,
+   not names; but a key that is known to belong to someone identifies
+   them.
 
    The outside of every file in transit shows the sender and the
    recipient, sealed or not, so that a recipient can recognize a disk
    from an unknown key before opening it.  A carrier therefore learns
    who is sending to whom, and when the sender claims it was sent.
 
-   "prev" lets a carrier that sees two consecutive envelopes tell they
-   are the same disk, and equal hashes tell it the contents or label did
-   not change in between. "volumeHash" is an unsalted hash, so a carrier
-   that can guess a disk's exact contents can confirm the guess; the
-   hash of an empty volume is a constant, so a blank disk is
-   recognizable.  The file size hints at how full a disk is.
+   A sealed envelope shows no hash of the contents and no link to the
+   disk's earlier hops, so a carrier can tie two envelopes to one disk
+   only through the keys, the times and the sizes.  The file size hints
+   at how full a disk is.  A sender who sends open shows everything,
+   including the details.
 
 13.  IANA Considerations
 
@@ -1589,6 +1616,15 @@ Internet-Draft               .floppy Format                December 2026
    vendor tree are made with IANA on a first-come, first-served basis
    and do not need an IETF document.  The registration template is given
    here for that registration.
+
+
+
+
+
+Whittington               Expires 10 June 2027                 [Page 29]
+
+Internet-Draft               .floppy Format                December 2026
+
 
    Type name:
       application
@@ -1616,16 +1652,6 @@ Internet-Draft               .floppy Format                December 2026
       signatures; confidentiality in transit comes from sealing with
       X25519, HKDF-SHA256 and ChaCha20-Poly1305.
 
-
-
-
-
-
-Whittington               Expires 10 June 2027                 [Page 29]
-
-Internet-Draft               .floppy Format                December 2026
-
-
    Interoperability considerations:
       The same file may also travel as armored text or inside a zip
       archive (Section 9); readers are expected to accept all three
@@ -1646,6 +1672,15 @@ Internet-Draft               .floppy Format                December 2026
       Magic number(s):  89 46 4C 50 0D 0A 1A 0A at offset 0
       File extension(s):  .floppy
       Macintosh file type code(s):  N/A
+
+
+
+
+
+Whittington               Expires 10 June 2027                 [Page 30]
+
+Internet-Draft               .floppy Format                December 2026
+
 
    Person and email address to contact for further information:
       J. Whittington <jason.whittington@gmail.com>
@@ -1671,17 +1706,6 @@ Internet-Draft               .floppy Format                December 2026
 
 14.1.  Normative References
 
-
-
-
-
-
-
-Whittington               Expires 10 June 2027                 [Page 30]
-
-Internet-Draft               .floppy Format                December 2026
-
-
    [CP1252]   Microsoft Corporation, "cp1252 to Unicode table", Unicode
               Consortium mapping file CP1252.TXT, April 1998,
               <https://www.unicode.org/Public/MAPPINGS/VENDORS/MICSFT/
@@ -1706,6 +1730,14 @@ Internet-Draft               .floppy Format                December 2026
               10646", STD 63, RFC 3629, DOI 10.17487/RFC3629, November
               2003, <https://www.rfc-editor.org/info/rfc3629>.
 
+
+
+
+Whittington               Expires 10 June 2027                 [Page 31]
+
+Internet-Draft               .floppy Format                December 2026
+
+
    [RFC4648]  Josefsson, S., "The Base16, Base32, and Base64 Data
               Encodings", RFC 4648, DOI 10.17487/RFC4648, October 2006,
               <https://www.rfc-editor.org/info/rfc4648>.
@@ -1728,15 +1760,6 @@ Internet-Draft               .floppy Format                December 2026
               Signature Algorithm (EdDSA)", RFC 8032,
               DOI 10.17487/RFC8032, January 2017,
               <https://www.rfc-editor.org/info/rfc8032>.
-
-
-
-
-
-Whittington               Expires 10 June 2027                 [Page 31]
-
-Internet-Draft               .floppy Format                December 2026
-
 
    [RFC8174]  Leiba, B., "Ambiguity of Uppercase vs Lowercase in RFC
               2119 Key Words", BCP 14, RFC 8174, DOI 10.17487/RFC8174,
@@ -1762,6 +1785,15 @@ Internet-Draft               .floppy Format                December 2026
               <https://pkware.cachefly.net/webdocs/casestudies/
               APPNOTE.TXT>.
 
+
+
+
+
+Whittington               Expires 10 June 2027                 [Page 32]
+
+Internet-Draft               .floppy Format                December 2026
+
+
    [RFC1950]  Deutsch, P. and J-L. Gailly, "ZLIB Compressed Data Format
               Specification version 3.3", RFC 1950,
               DOI 10.17487/RFC1950, May 1996,
@@ -1782,17 +1814,6 @@ Appendix A.  Test Vectors
    files and label records; this appendix describes what they contain
    and how to use them.  Each JSON file has an "about" string describing
    it.
-
-
-
-
-
-
-
-Whittington               Expires 10 June 2027                 [Page 32]
-
-Internet-Draft               .floppy Format                December 2026
-
 
 A.1.  Disk Vectors
 
@@ -1817,18 +1838,27 @@ A.1.  Disk Vectors
    hops:  the hash of each hop in the state, oldest first;
    label:  "setter", "setAt", "pixelsSha256" (SHA-256 of the 307,200
       pixel bytes) and "recordSha256" (SHA-256 of the whole record, the
-      value a hop's labelHash holds);
+      value a hop's details hold as labelHash);
    volume:  "bytes" (the serialized volume), "sha256", "readme" (its
       bytes), "plainText" (Section 7.4) and "attachments", each with
       "name", "modified" and "data".
 
+
+
+Whittington               Expires 10 June 2027                 [Page 33]
+
+Internet-Draft               .floppy Format                December 2026
+
+
    An entry for a file in transit also has:
 
    header:  the 16 header bytes;
-   hop:  the envelope's hop: "bytes", "prev", "from", "to",
-      "volumeHash", "labelHash", "time", "nonce", "hash" (of the 240
-      bytes), "signedMessage" (the tag followed by bytes 0..176) and
-      "stampHash" (the Argon2id output h);
+   hop:  the envelope's hop: "bytes", "from", "to", "commitment",
+      "time", "nonce", "hash" (of the 176 bytes), "signedMessage" (the
+      tag followed by bytes 0..112) and "stampHash" (the Argon2id output
+      h);
+   details:  the envelope's hop's details: "bytes", "salt", "prev",
+      "volumeHash" and "labelHash";
    receiveAs:  the key that receives it;
    stateBytesSha256:  SHA-256 of the inflated state;
    note:  a reminder that the other fields describe the disk as carried,
@@ -1842,20 +1872,39 @@ A.1.  Disk Vectors
    opens it.  The ephemeral secret is not given, so sealing can be
    checked against the vectors only from the opening side.
 
-
-
-
-Whittington               Expires 10 June 2027                 [Page 33]
-
-Internet-Draft               .floppy Format                December 2026
-
-
    The entry for received-by-bob.floppy also has "from", a string that
    names the file it was made from and who received it
    ("sealed-to-bob.floppy, received by bob"): receiving that file as
    that key gives this disk.
 
    The disk files are:
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+Whittington               Expires 10 June 2027                 [Page 34]
+
+Internet-Draft               .floppy Format                December 2026
+
 
    +============================+==========+==========================+
    | File                       | State    | What it exercises        |
@@ -1901,7 +1950,14 @@ Internet-Draft               .floppy Format                December 2026
 
 
 
-Whittington               Expires 10 June 2027                 [Page 34]
+
+
+
+
+
+
+
+Whittington               Expires 10 June 2027                 [Page 35]
 
 Internet-Draft               .floppy Format                December 2026
 
@@ -1937,11 +1993,30 @@ Internet-Draft               .floppy Format                December 2026
    *  bad-old-label.floppy: after bob set his own label, alice put her
       earlier label record back; label rule 4 fails at hop 2.
 
+   *  bad-commitment.floppy: sent open; the hop is validly signed and
+      stamped, but one byte of the salt in the carried details is
+      changed, so they do not hash to its "commitment" (Section 8.4,
+      step 5).
+
+   *  bad-prev.floppy: sent open; the hop is validly signed and stamped
+      and its details hash to its "commitment", but their "prev" is 32
+      zero bytes, not the carried disk's tip (Section 8.4, step 5).
+
    "badKeys" lists key texts that must be refused, each with "text" and
    "why": the neutral point, a point of order 2, a value that is not a
    point on the curve, a key text whose checksum does not match, and a
    key text with a Kelvin sign (U+212A) in place of a "k", which is
    outside the alphabet because only ASCII letters fold (Section 3.1).
+
+
+
+
+
+
+Whittington               Expires 10 June 2027                 [Page 36]
+
+Internet-Draft               .floppy Format                December 2026
+
 
    "badSignatures" lists signatures, each with "publicKey", "message",
    "signature", "valid" and "why": a good signature, and the same
@@ -1954,14 +2029,6 @@ Internet-Draft               .floppy Format                December 2026
    compares every derived value; reads each disk file and compares every
    listed value; receives each file in transit as the named key and, for
    the sealed file, compares the result with received-by-bob.floppy;
-
-
-
-Whittington               Expires 10 June 2027                 [Page 35]
-
-Internet-Draft               .floppy Format                December 2026
-
-
    unwraps each wrapper; refuses every file under "invalid" when
    received as the named key; refuses every key under "badKeys"; checks
    each signature under "badSignatures" against its "valid" value; and
@@ -1996,28 +2063,26 @@ Appendix B.  Known Properties
    Key substitution:  If someone swaps a public key on its way to a
       user, that user seals disks to them.  Out of scope.
 
-   Linkability:  "prev" lets a carrier that sees two consecutive
-      envelopes tell they are the same disk, and equal hashes tell it
-      the contents or label did not change in between.
+   Linkability:  A carrier can tie envelopes to one disk only through
+      the keys, the claimed times and the sizes.  Size also hints at how
+      full a disk is.
 
-   Guess confirmation:  "volumeHash" is an unsalted hash, so a carrier
-      that can guess a disk's exact contents can confirm the guess.  The
-      hash of an empty volume is a constant, so a blank disk is
-      recognizable.  Size also hints at how full a disk is.
+
+
+Whittington               Expires 10 June 2027                 [Page 37]
+
+Internet-Draft               .floppy Format                December 2026
+
+
+   Guess confirmation:  Every holder sees the details of each earlier
+      hop, so a later holder who can guess what a disk held at an
+      earlier hand-off can confirm the guess against that hop's
+      volumeHash.
 
    At rest:  The contents of a disk at rest are not signed.  They are
       signed when it is sent.
 
    Same hop twice:  A sender who stamps the same hand-off twice produces
-
-
-
-
-Whittington               Expires 10 June 2027                 [Page 36]
-
-Internet-Draft               .floppy Format                December 2026
-
-
       two valid hops to the same recipient.  That reads as a fork, with
       both branches going to the same key.
 
@@ -2060,13 +2125,4 @@ Author's Address
 
 
 
-
-
-
-
-
-
-
-
-
-Whittington               Expires 10 June 2027                 [Page 37]
+Whittington               Expires 10 June 2027                 [Page 38]

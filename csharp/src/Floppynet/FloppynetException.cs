@@ -13,7 +13,7 @@ public enum DiskError
     BrokenChain,
     /// <summary>The label is not attributable to a holder, or does not match what the chain carried.</summary>
     BadLabel,
-    /// <summary>Contents or label differ from what the sender signed.</summary>
+    /// <summary>A hop's details, or the contents or label, differ from what the sender signed.</summary>
     Tampered,
     /// <summary>Only the current holder can do this.</summary>
     NotHolder,

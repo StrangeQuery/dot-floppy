@@ -15,7 +15,7 @@ namespace Floppynet.Tests;
 internal static class Vectors
 {
     public const string About =
-        "Test vectors for the .floppy format, version 1 (spec/dot-floppy.txt). Every byte string is lowercase hex. Times are Unix seconds. " +
+        "Test vectors for the .floppy format, version 2 (spec/dot-floppy.txt). Every byte string is lowercase hex. Times are Unix seconds. " +
         "The keys are fixed test keys whose seeds are public: never use them for anything else. Each disk file is " +
         "described by what a reader must find in it; each file under 'invalid' must be refused, for the reason given.";
 
@@ -99,7 +99,7 @@ internal static class Vectors
         // Label rule 4 refuses it: hop 2 carried Bob's label, not this one.
         var aliceHolds = Disk.Receive(toAlice, alice);
         var state = aliceHolds.SerializeState();
-        disk.Label.Serialize().CopyTo(state, Format.GenesisSize + 4 + aliceHolds.Chain.Count * Format.HopSize);
+        disk.Label.Serialize().CopyTo(state, Format.GenesisSize + 4 + aliceHolds.Chain.Count * Format.StoredHopSize);
         var putBack = Disk.ParseState(state, 100_000).Send(alice, bob.Public, new SendOptions { Sealed = false, Now = Sent.AddMinutes(20) });
 
         // 6. The sealed file in both wrappers.
@@ -126,6 +126,10 @@ internal static class Vectors
         Bad(folder, invalid, "sealed-to-bob.floppy", null, "alice", "it is addressed to Bob, and Alice cannot open it");
         Bad(folder, invalid, "bad-old-label.floppy", putBack, "bob",
             "after Bob set his own label, Alice put her earlier label record back; label rule 4 fails at hop 2");
+        Bad(folder, invalid, "bad-commitment.floppy", Recommitted(open), "bob",
+            "the hop is validly signed and stamped, but one byte of the salt in the carried details is changed, so they do not hash to its commitment");
+        Bad(folder, invalid, "bad-prev.floppy", Unchained(disk, alice, bob.Public), "bob",
+            "the hop is validly signed and stamped and its details hash to its commitment, but their prev is 32 zero bytes, not the carried disk's tip");
 
         json["disks"] = disks;
         json["invalid"] = invalid;
@@ -197,25 +201,33 @@ internal static class Vectors
     {
         var envelope = Envelope.Parse(bytes);
         var hop = envelope.Hop!;
+        var details = envelope.OpenCarried(recipient, 100_000).Details!;
         var described = Describe(file, envelope.IsSealed ? "in transit, sealed" : "in transit, open", carried);
-        described["note"] = "The fields above describe the disk as carried, before the hop is appended. Receiving it appends the hop.";
+        described["note"] = "The fields above describe the disk as carried, before the hop is appended. Receiving it appends the hop with its details.";
         described["receiveAs"] = recipientName;
         described["header"] = Hex(bytes.AsSpan(0, Format.HeaderSize));
+        var hopBytes = hop.Serialize();
         described["hop"] = new JsonObject
         {
-            ["bytes"] = Hex(hop.Serialize()),
-            ["hash"] = Hex(hop.Hash()),
-            ["prev"] = Hex(hop.Prev),
+            ["bytes"] = Hex(hopBytes),
             ["from"] = Hex(hop.From.Bytes),
             ["to"] = Hex(hop.To.Bytes),
-            ["volumeHash"] = Hex(hop.VolumeHash),
-            ["labelHash"] = Hex(hop.LabelHash),
+            ["commitment"] = Hex(hop.Commitment),
             ["time"] = hop.Time,
-            ["nonce"] = Hex(hop.Serialize().AsSpan(168, 8)),
-            ["signedMessage"] = Hex([.. Format.HopTag, .. hop.Serialize().AsSpan(0, Format.HopSignedSize)]),
-            ["stampHash"] = Hex(Stamp.Hash(hop.Serialize().AsSpan(0, Format.HopSignedSize), StampParams.V1)),
+            ["nonce"] = Hex(hopBytes.AsSpan(Format.HopNonceOffset, 8)),
+            ["hash"] = Hex(hop.Hash()),
+            ["signedMessage"] = Hex([.. Format.HopTag, .. hopBytes.AsSpan(0, Format.HopSignedSize)]),
+            ["stampHash"] = Hex(Stamp.Hash(hopBytes.AsSpan(0, Format.HopSignedSize), StampParams.Standard)),
         };
-        var state = carried.SerializeState();
+        described["details"] = new JsonObject
+        {
+            ["bytes"] = Hex(details.Serialize()),
+            ["salt"] = Hex(details.Salt),
+            ["prev"] = Hex(details.Prev),
+            ["volumeHash"] = Hex(details.VolumeHash),
+            ["labelHash"] = Hex(details.LabelHash),
+        };
+        var state = carried.SerializeState(details);
         described["stateBytesSha256"] = Hex(SHA256.HashData(state));
         if (envelope.IsSealed)
         {
@@ -257,10 +269,28 @@ internal static class Vectors
         do
         {
             System.Buffers.Binary.BinaryPrimitives.WriteUInt64LittleEndian(hop.Slice(Format.HopNonceOffset, 8), nonce++);
-        } while (Stamp.Check(hop[..Format.HopSignedSize], StampParams.V1));
+        } while (Stamp.Check(hop[..Format.HopSignedSize], StampParams.Standard));
         byte[] message = [.. Format.HopTag, .. hop[..Format.HopSignedSize]];
         from.Sign(message).CopyTo(hop[Format.HopSignedSize..]);
         return file;
+    }
+
+    /// <summary>An open file whose hop is untouched and whose carried details have one salt byte changed.</summary>
+    private static byte[] Recommitted(byte[] open)
+    {
+        var envelope = Envelope.Parse(open);
+        var (carried, details) = envelope.OpenCarried(null, 100_000);
+        var wrong = details!.Serialize();
+        wrong[0] ^= 0x01;
+        return Envelope.Build(envelope.Hop!, carried.SerializeState(HopDetails.Parse(wrong)), isSealed: false);
+    }
+
+    /// <summary>An open file with a properly made hop whose details name a prev that is not the disk's tip.</summary>
+    private static byte[] Unchained(Disk disk, KeyPair from, PublicKey to)
+    {
+        var details = HopDetails.Create(new byte[32], disk.Volume.Hash(), disk.Label.HashSpan);
+        var hop = Hop.Create(from, to, details, Sent, StampParams.Standard, default, null);
+        return Envelope.Build(hop, disk.SerializeState(details), isSealed: false);
     }
 
     private static void Bad(string folder, JsonArray invalid, string file, byte[]? bytes, string receiveAs, string why)
@@ -272,12 +302,12 @@ internal static class Vectors
     private static JsonObject StampVector(byte[] open)
     {
         var signed = Envelope.Parse(open).Hop!.Serialize().AsSpan(0, Format.HopSignedSize);
-        var hash = Stamp.Hash(signed, StampParams.V1);
+        var hash = Stamp.Hash(signed, StampParams.Standard);
         return new JsonObject
         {
             ["about"] = "Argon2id version 0x13, memory 32768 KiB, 1 pass, 1 lane, 32-byte output, no secret and no associated data.",
             ["password"] = Hex(signed),
-            ["salt"] = Hex("floppynet-stamp1"u8),
+            ["salt"] = Hex("floppynet-stamp2"u8),
             ["hash"] = Hex(hash),
             ["leadingZeroBits"] = Stamp.LeadingZeroBits(hash),
         };
@@ -374,12 +404,56 @@ internal static class Vectors
             if (envelope.InTransit)
             {
                 var hop = envelope.Hop!;
-                Check.Equal((string)node["hop"]!["hash"]!, Hex(hop.Hash()), $"{file} hop hash");
-                Check.Equal((string)node["hop"]!["stampHash"]!, Hex(Stamp.Hash(hop.Serialize().AsSpan(0, Format.HopSignedSize), StampParams.V1)), $"{file} stamp");
-                var received = Disk.Receive(bytes, keys[(string?)node["receiveAs"] ?? "bob"]);
+                var recipient = keys[(string?)node["receiveAs"] ?? "bob"];
+                var hopNode = node["hop"]!;
+                var hopBytes = hop.Serialize();
+                Check.Equal((string)node["header"]!, Hex(bytes.AsSpan(0, Format.HeaderSize)), $"{file} header");
+                Check.Equal((string)hopNode["bytes"]!, Hex(bytes.AsSpan(Format.HeaderSize, Format.HopSize)), $"{file} hop bytes");
+                Check.Equal((string)hopNode["from"]!, Hex(hop.From.Bytes), $"{file} hop from");
+                Check.Equal((string)hopNode["to"]!, Hex(hop.To.Bytes), $"{file} hop to");
+                Check.Equal((string)hopNode["commitment"]!, Hex(hop.Commitment), $"{file} hop commitment");
+                Check.Equal((long)hopNode["time"]!, hop.Time, $"{file} hop time");
+                Check.Equal((string)hopNode["nonce"]!, Hex(hopBytes.AsSpan(Format.HopNonceOffset, 8)), $"{file} hop nonce");
+                Check.Equal((string)hopNode["hash"]!, Hex(hop.Hash()), $"{file} hop hash");
+                Check.Equal((string)hopNode["signedMessage"]!, Hex([.. Format.HopTag, .. hopBytes.AsSpan(0, Format.HopSignedSize)]), $"{file} signed message");
+                Check.True(hop.From.Verify(FromHex((string)hopNode["signedMessage"]!), hop.Signature), $"{file} signature over the signed message");
+                Check.Equal((string)hopNode["stampHash"]!, Hex(Stamp.Hash(hopBytes.AsSpan(0, Format.HopSignedSize), StampParams.Standard)), $"{file} stamp");
+
+                // The details are inside the payload: open it as the recipient and compare them field by field.
+                var (carried, details) = envelope.OpenCarried(recipient, 100_000);
+                var detailsNode = node["details"]!;
+                Check.Equal((string)detailsNode["bytes"]!, Hex(details!.Serialize()), $"{file} details");
+                Check.Equal((string)detailsNode["salt"]!, Hex(details.Salt), $"{file} details salt");
+                Check.Equal((string)detailsNode["prev"]!, Hex(details.Prev), $"{file} details prev");
+                Check.Equal((string)detailsNode["volumeHash"]!, Hex(details.VolumeHash), $"{file} details volumeHash");
+                Check.Equal((string)detailsNode["labelHash"]!, Hex(details.LabelHash), $"{file} details labelHash");
+                Check.Equal(Hex(hop.Commitment), Hex(SHA256.HashData([.. "floppynet/details/v2\0"u8, .. FromHex((string)detailsNode["bytes"]!)])), $"{file} commitment is the hash of the details");
+                Check.Equal(Hex(carried.Tip), (string)detailsNode["prev"]!, $"{file} prev is the carried tip");
+                Check.Equal((string)node["stateBytesSha256"]!, Hex(SHA256.HashData(carried.SerializeState(details))), $"{file} state");
+
+                if (node["seal"] is { } seal)
+                {
+                    Check.Equal((string)seal["aad"]!, Hex(bytes.AsSpan(0, Format.HeaderSize + Format.HopSize)), $"{file} associated data");
+                    Check.Equal((string)seal["hkdfInfo"]!, Hex("floppynet/seal/v2"u8), $"{file} HKDF info");
+                    var ephemeral = bytes.AsSpan(Format.HeaderSize + Format.HopSize, 32).ToArray();
+                    var sealer = keys[(string)seal["openWith"]!];
+                    var shared = new byte[32];
+                    X25519.CalculateAgreement(sealer.X25519Secret(), 0, ephemeral, 0, shared, 0);
+                    Check.Equal((string)seal["ephemeralPublic"]!, Hex(ephemeral), $"{file} ephemeral key");
+                    Check.Equal((string)seal["shared"]!, Hex(shared), $"{file} shared secret");
+                    var salt = FromHex((string)seal["hkdfSalt"]!);
+                    Check.Equal((string)seal["key"]!, Hex(HKDF.DeriveKey(HashAlgorithmName.SHA256, shared, 32, salt, "floppynet/seal/v2"u8.ToArray())), $"{file} seal key");
+                }
+
+                var received = Disk.Receive(bytes, recipient);
                 Check.Equal(Hex(hop.Hash()), Hex(received.Chain[^1].Hash()), $"{file} received");
-                disk = envelope.IsSealed ? received : Disk.ReadOpenTransit(bytes).Carried;
-                if (envelope.IsSealed) continue;     // the carried disk is checked through the open file
+                Check.Bytes(details.Serialize(), received.Chain[^1].Details!.Serialize(), $"{file} received with its details");
+                if (envelope.IsSealed && File.Exists(Path.Combine(folder, "received-by-bob.floppy")))
+                    Check.Bytes(DiskFile.Load(File.ReadAllBytes(Path.Combine(folder, "received-by-bob.floppy"))).SerializeState(),
+                        received.SerializeState(), $"{file} received is received-by-bob.floppy");
+                if (!envelope.IsSealed)
+                    Check.Bytes(details.Serialize(), Disk.ReadOpenTransit(bytes).Hop.Details!.Serialize(), $"{file} read open");
+                disk = carried;
             }
             else
             {
@@ -390,25 +464,34 @@ internal static class Vectors
             Check.Equal((string)node["label"]!["recordSha256"]!, Hex(disk.Label.Hash()), $"{file} label");
             Check.Equal((string)node["volume"]!["sha256"]!, Hex(disk.Volume.Hash()), $"{file} volume");
             Check.Equal((string)node["volume"]!["plainText"]!, disk.Volume.ReadmeText, $"{file} README");
-            Check.Equal(node["hops"]!.AsArray().Count, disk.Chain.Count, $"{file} hops");
+            Check.Equal(string.Join(",", node["hops"]!.AsArray().Select(h => (string)h!)),
+                string.Join(",", disk.Chain.Select(h => Hex(h.Hash()))), $"{file} hops");
         }
 
         foreach (var node in json["invalid"]!.AsArray())
         {
             var file = (string)node!["file"]!;
             var who = keys[(string)node["receiveAs"]!];
-            bool refused;
-            try
+            var bytes = Wrappers.Unwrap(File.ReadAllBytes(Path.Combine(folder, file)));
+            // The error kinds are this library's; the vectors only say that each file is refused.
+            DiskError? expected = file switch
             {
-                Disk.Receive(Wrappers.Unwrap(File.ReadAllBytes(Path.Combine(folder, file))), who);
-                refused = false;
-            }
-            catch (FloppynetException) { refused = true; }
-            Check.True(refused, $"{file} is refused when {(string)node["receiveAs"]!} receives it");
+                "bad-tampered.floppy" => DiskError.CannotOpen,
+                "bad-signature.floppy" => DiskError.BadSignature,
+                "bad-stamp.floppy" => DiskError.BadStamp,
+                "bad-old-label.floppy" => DiskError.BadLabel,
+                "bad-commitment.floppy" => DiskError.Tampered,
+                "bad-prev.floppy" => DiskError.BrokenChain,
+                _ => null,
+            };
+            if (expected is { } error)
+                Check.Throws(error, () => Disk.Receive(bytes, who));
+            else
+                Check.Rejects(() => Disk.Receive(bytes, who), $"{file} is refused when {(string)node["receiveAs"]!} receives it");
         }
 
         var stamp = json["stamp"]!;
-        Check.Equal((string)stamp["hash"]!, Hex(Stamp.Hash(FromHex((string)stamp["password"]!), StampParams.V1)), "stamp vector");
+        Check.Equal((string)stamp["hash"]!, Hex(Stamp.Hash(FromHex((string)stamp["password"]!), StampParams.Standard)), "stamp vector");
 
         foreach (var node in json["badKeys"]!.AsArray())
             Check.True(!PublicKey.TryParse((string)node!["text"]!, out _), $"bad key refused: {(string)node["why"]!}");

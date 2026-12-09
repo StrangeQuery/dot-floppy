@@ -18,7 +18,7 @@ public sealed record VerifyOptions
     /// <summary>For your own caddy: signatures and chain rules are still checked, stamps are not recomputed.</summary>
     public static readonly VerifyOptions Reload = new() { Stamps = StampCheck.None };
 
-    public StampParams Stamp { get; init; } = StampParams.V1;
+    public StampParams Stamp { get; init; } = StampParams.Standard;
     public StampCheck Stamps { get; init; } = StampCheck.All;
     /// <summary>An implementation limit, not a format limit: refuse chains longer than this.</summary>
     public int MaxHops { get; init; } = 100_000;
@@ -28,7 +28,7 @@ public sealed class SendOptions
 {
     /// <summary>Sealed to the recipient by default. Sending open is a deliberate act.</summary>
     public bool Sealed { get; init; } = true;
-    public StampParams Stamp { get; init; } = StampParams.V1;
+    public StampParams Stamp { get; init; } = StampParams.Standard;
     public DateTimeOffset? Now { get; init; }
     public CancellationToken Cancellation { get; init; }
     /// <summary>Reports the number of stamp attempts so far.</summary>
@@ -64,7 +64,7 @@ public sealed class Disk
     public string IdHex => Convert.ToHexString(_id).ToLowerInvariant();
     public PublicKey Maker => Genesis.Maker;
     public PublicKey Holder => _chain.Count == 0 ? Genesis.Maker : _chain[^1].To;
-    /// <summary>What the next hop's prev must be: the last hop's hash, or the disk ID.</summary>
+    /// <summary>What the next hop's details must hold as prev: the last hop's hash, or the disk ID.</summary>
     public ReadOnlySpan<byte> Tip => _chain.Count == 0 ? _id : _chain[^1].HashSpan;
 
     private Disk(Genesis genesis, List<Hop> chain, Label label, Volume volume)
@@ -103,9 +103,10 @@ public sealed class Disk
     {
         options ??= new SendOptions();
         RequireHolder(holder);
-        var hop = Hop.Create(holder, to, Tip, Volume.Hash(), Label.HashSpan,
+        var details = HopDetails.Create(Tip, Volume.Hash(), Label.HashSpan);
+        var hop = Hop.Create(holder, to, details,
             options.Now ?? DateTimeOffset.UtcNow, options.Stamp, options.Cancellation, options.StampTries);
-        return Envelope.Build(hop, SerializeState(), options.Sealed);
+        return Envelope.Build(hop, SerializeState(details), options.Sealed);
     }
 
     private void RequireHolder(KeyPair key)
@@ -136,13 +137,14 @@ public sealed class Disk
         if (options.Stamps != StampCheck.None && !hop.VerifyStamp(options.Stamp))
             throw new FloppynetException(DiskError.BadStamp, "The envelope is not stamped.");
 
-        var disk = envelope.OpenCarried(me, options.MaxHops);
-        disk.AcceptHop(hop, options);
+        var (disk, details) = envelope.OpenCarried(me, options.MaxHops);
+        disk.AcceptHop(hop.WithDetails(details!), options);
         return disk;
     }
 
     /// <summary>
-    /// Reads a disk that was sent open, without being its recipient. Returns the disk as the sender held it, and the hop.
+    /// Reads a disk that was sent open, without being its recipient. Returns the disk as the sender held it, and the hop
+    /// with its details.
     /// </summary>
     public static (Disk Carried, Hop Hop) ReadOpenTransit(ReadOnlySpan<byte> file, VerifyOptions? options = null)
     {
@@ -157,10 +159,11 @@ public sealed class Disk
         if (options.Stamps != StampCheck.None && !hop.VerifyStamp(options.Stamp))
             throw new FloppynetException(DiskError.BadStamp, "The envelope is not stamped.");
 
-        var disk = envelope.OpenCarried(null, options.MaxHops);
+        var (disk, details) = envelope.OpenCarried(null, options.MaxHops);
+        var full = hop.WithDetails(details!);
         var check = Disk.ParseState(disk.SerializeState(), options.MaxHops);
-        check.AcceptHop(hop, options); // verifies everything; discard the copy so Carried stays as the sender held it
-        return (disk, hop);
+        check.AcceptHop(full, options); // verifies everything; discard the copy so Carried stays as the sender held it
+        return (disk, full);
     }
 
     private void AcceptHop(Hop hop, VerifyOptions options)
@@ -168,13 +171,16 @@ public sealed class Disk
         // The envelope's stamp was already checked. History stamps are checked only under StampCheck.All.
         Verify(options with { Stamps = options.Stamps == StampCheck.All ? StampCheck.All : StampCheck.None });
 
-        if (!hop.Prev.SequenceEqual(Tip))
+        if (!hop.MatchesDetails)
+            throw new FloppynetException(DiskError.Tampered, "The envelope's details are not what the sender signed.");
+        var details = hop.Details!;
+        if (!details.Prev.SequenceEqual(Tip))
             throw new FloppynetException(DiskError.BrokenChain, "The envelope does not follow from the disk's history.");
         if (!hop.From.Equals(Holder))
             throw new FloppynetException(DiskError.BrokenChain, "The sender was not holding this disk.");
-        if (!hop.VolumeHash.SequenceEqual(Volume.Hash()))
+        if (!details.VolumeHash.SequenceEqual(Volume.Hash()))
             throw new FloppynetException(DiskError.Tampered, "The contents are not what the sender signed.");
-        if (!hop.LabelHash.SequenceEqual(Label.HashSpan))
+        if (!details.LabelHash.SequenceEqual(Label.HashSpan))
             throw new FloppynetException(DiskError.Tampered, "The label is not what the sender signed.");
         // The incoming hop counts too, or a disk received at the ceiling would be refused the next time it is read.
         if (_chain.Count >= options.MaxHops)
@@ -183,8 +189,8 @@ public sealed class Disk
     }
 
     /// <summary>
-    /// Checks everything that can be checked about a disk at rest: the genesis signature, every hop's link, signer and
-    /// signature, stamps as asked, and that the label belongs to a holder and has not changed since they set it.
+    /// Checks everything that can be checked about a disk at rest: the genesis signature, every hop's details, link,
+    /// signer and signature, stamps as asked, and that the label belongs to a holder and has not changed since they set it.
     /// The contents of a disk at rest are the holder's business and are not signed until it is sent.
     /// </summary>
     public void Verify(VerifyOptions? options = null)
@@ -201,7 +207,9 @@ public sealed class Disk
         for (int i = 0; i < _chain.Count; i++)
         {
             var hop = _chain[i];
-            if (!hop.Prev.SequenceEqual(prev))
+            if (!hop.MatchesDetails)
+                throw new FloppynetException(DiskError.Tampered, $"The details of hop {i + 1} are not what its sender signed.");
+            if (!hop.Details!.Prev.SequenceEqual(prev))
                 throw new FloppynetException(DiskError.BrokenChain, $"Hop {i + 1} does not follow from the one before it.");
             if (!hop.From.Equals(holder))
                 throw new FloppynetException(DiskError.BrokenChain, $"Hop {i + 1} is signed by a key that was not holding the disk.");
@@ -228,7 +236,7 @@ public sealed class Disk
             throw new FloppynetException(DiskError.BadLabel, "The label is signed by a key that was not holding the disk at the time.");
         for (int i = labelPosition + 1; i < _chain.Count; i++)
         {
-            if (!_chain[i].LabelHash.SequenceEqual(Label.HashSpan))
+            if (!_chain[i].Details!.LabelHash.SequenceEqual(Label.HashSpan))
                 throw new FloppynetException(DiskError.BadLabel,
                     $"The label claims to be untouched since it was set, but hop {i + 1} carried a different one.");
         }
@@ -258,22 +266,28 @@ public sealed class Disk
         for (int i = 0; i < _chain.Count; i++)
         {
             var hop = _chain[i];
+            var details = hop.Details!;
             bool changedContents = i == 0
-                ? !hop.VolumeHash.SequenceEqual(Volume.EmptyHash)
-                : !hop.VolumeHash.SequenceEqual(_chain[i - 1].VolumeHash);
-            bool? changedLabel = i == 0 ? null : !hop.LabelHash.SequenceEqual(_chain[i - 1].LabelHash);
+                ? !details.VolumeHash.SequenceEqual(Volume.EmptyHash)
+                : !details.VolumeHash.SequenceEqual(_chain[i - 1].Details!.VolumeHash);
+            bool? changedLabel = i == 0 ? null : !details.LabelHash.SequenceEqual(_chain[i - 1].Details!.LabelHash);
             list.Add(new CustodyEntry(hop.To, hop.Time, hop.From, changedContents, changedLabel));
         }
         return list;
     }
 
     // ---- state serialization ------------------------------------------------------
-    // genesis(120) hopCount(u32) hops(240 each) label(307,328) volume
+    // genesis(120) hopCount(u32) hops(304 each: hop(176) details(128)) [details(128) in transit] label(307,328) volume
 
-    internal byte[] SerializeState()
+    /// <summary>
+    /// The state as a file carries it. <paramref name="transitDetails"/> are the details of the envelope's hop, written
+    /// after the hops for a disk in transit; null for a disk at rest.
+    /// </summary>
+    internal byte[] SerializeState(HopDetails? transitDetails = null)
     {
         var volume = Volume.Serialize();
-        var buffer = new byte[Format.GenesisSize + 4 + _chain.Count * Format.HopSize + Format.LabelRecordSize + volume.Length];
+        var buffer = new byte[Format.GenesisSize + 4 + _chain.Count * Format.StoredHopSize
+            + (transitDetails is null ? 0 : Format.HopDetailsSize) + Format.LabelRecordSize + volume.Length];
         int at = 0;
         Genesis.Serialize().CopyTo(buffer, at);
         at += Format.GenesisSize;
@@ -283,6 +297,13 @@ public sealed class Disk
         {
             hop.Serialize().CopyTo(buffer, at);
             at += Format.HopSize;
+            hop.Details!.Serialize().CopyTo(buffer, at);
+            at += Format.HopDetailsSize;
+        }
+        if (transitDetails is not null)
+        {
+            transitDetails.Serialize().CopyTo(buffer, at);
+            at += Format.HopDetailsSize;
         }
         Label.Serialize().CopyTo(buffer, at);
         at += Format.LabelRecordSize;
@@ -290,17 +311,23 @@ public sealed class Disk
         return buffer;
     }
 
-    internal static Disk ParseState(byte[] state, int maxHops)
+    /// <summary>Parses the state of a disk at rest.</summary>
+    internal static Disk ParseState(byte[] state, int maxHops) => ParseState(state, maxHops, inTransit: false).Disk;
+
+    internal static (Disk Disk, HopDetails? Details) ParseState(byte[] state, int maxHops, bool inTransit)
     {
         using var stream = new MemoryStream(state, writable: false);
-        var disk = ReadState(stream, maxHops);
+        var parsed = ReadState(stream, maxHops, inTransit);
         if (stream.Position != stream.Length)
             throw new FloppynetException(DiskError.Malformed, "There is extra data after the disk's contents.");
-        return disk;
+        return parsed;
     }
 
-    /// <summary>Reads one disk state from a stream, never reading more than the format allows.</summary>
-    internal static Disk ReadState(Stream stream, int maxHops)
+    /// <summary>
+    /// Reads one disk state from a stream, never reading more than the format allows. A state in transit has the
+    /// envelope's hop's details after the hops; they are returned beside the disk.
+    /// </summary>
+    internal static (Disk Disk, HopDetails? Details) ReadState(Stream stream, int maxHops, bool inTransit)
     {
         var genesisBytes = new byte[Format.GenesisSize];
         ReadExactly(stream, genesisBytes);
@@ -314,10 +341,19 @@ public sealed class Disk
 
         var chain = new List<Hop>((int)Math.Min(hopCount, 1024));
         var hopBytes = new byte[Format.HopSize];
+        var detailsBytes = new byte[Format.HopDetailsSize];
         for (uint i = 0; i < hopCount; i++)
         {
             ReadExactly(stream, hopBytes);
-            chain.Add(Hop.Parse(hopBytes));
+            ReadExactly(stream, detailsBytes);
+            chain.Add(Hop.Parse(hopBytes).WithDetails(HopDetails.Parse(detailsBytes)));
+        }
+
+        HopDetails? transitDetails = null;
+        if (inTransit)
+        {
+            ReadExactly(stream, detailsBytes);
+            transitDetails = HopDetails.Parse(detailsBytes);
         }
 
         var labelBytes = new byte[Format.LabelRecordSize];
@@ -325,7 +361,7 @@ public sealed class Disk
         var label = Label.Parse(labelBytes);
 
         var volume = Volume.ReadFrom(stream);
-        return new Disk(genesis, chain, label, volume);
+        return (new Disk(genesis, chain, label, volume), transitDetails);
     }
 
     private static void ReadExactly(Stream stream, Span<byte> buffer)

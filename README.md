@@ -1,6 +1,6 @@
 # .floppy
 
-The .floppy format, version 1. A .floppy file is a virtual 3.5-inch floppy disk: an object that
+The .floppy format, version 2. A .floppy file is a virtual 3.5-inch floppy disk: an object that
 holds one README and up to 224 attached files in 1,474,560 bytes, carries a 320x320 picture as its
 label, and records in a signed chain every key that has held it. A disk is handed from one holder to
 the next by a signed record that costs a small proof of work, and it is sealed to its recipient by
@@ -46,17 +46,17 @@ cost; a few minutes is normal.
 ```
 cd csharp                                                    # needs the .NET 11 SDK
 dotnet build -c Release
-dotnet run --project tests/Floppynet.Tests -c Release        # 57 checks
-tests/e2e.sh                                                 # 51 checks
+dotnet run --project tests/Floppynet.Tests -c Release        # 63 checks
+tests/e2e.sh                                                 # 52 checks
 cd ..
 
 pip install pynacl argon2-cffi cryptography
-python3 python/check.py                                      # 24 checks
+python3 python/check.py                                      # 54 checks
 
-cd js && npm ci && npm test                                  # 36 checks
+cd js && npm ci && npm test                                  # 56 checks
 cd ..
 
-cd swift && swift test                                       # 46 tests, macOS 15 or later
+cd swift && swift test                                       # 57 tests, macOS 15 or later
 ```
 
 Build .NET from inside `csharp/`, not the repository root. The Swift tests are run with Xcode's

@@ -519,8 +519,9 @@ internal static class Cli
         }
         if (pending is not null)
         {
-            bool contents = !pending.VolumeHash.SequenceEqual(disk.Chain.Count == 0 ? Volume.EmptyHash : disk.Chain[^1].VolumeHash);
-            bool? label = disk.Chain.Count == 0 ? null : !pending.LabelHash.SequenceEqual(disk.Chain[^1].LabelHash);
+            var details = pending.Details!; // a pending hop comes from an open file, whose details are inside
+            bool contents = !details.VolumeHash.SequenceEqual(disk.Chain.Count == 0 ? Volume.EmptyHash : disk.Chain[^1].Details!.VolumeHash);
+            bool? label = disk.Chain.Count == 0 ? null : !details.LabelHash.SequenceEqual(disk.Chain[^1].Details!.LabelHash);
             var entry = new CustodyEntry(pending.To, pending.Time, pending.From, contents, label);
             Console.WriteLine($"{"->",3}  {Home.Name(pending.To),-22} {Home.Name(pending.From),-22} {When(pending.Time),-22} {Changes(entry)}  (in transit)");
         }
@@ -591,7 +592,7 @@ internal static class Cli
         Console.WriteLine($"FORK. Disk {ShortId(first)} was signed over twice at hop {fork.HopNumber} by {Describe(fork.By)}.");
         Console.WriteLine($"  {a[0]}: to {Home.Name(fork.First.To)}, {When(fork.First.Time)}");
         Console.WriteLine($"  {a[1]}: to {Home.Name(fork.Second.To)}, {When(fork.Second.Time)}");
-        Console.WriteLine("Both hops carry that key's signature. The pair is the proof.");
+        Console.WriteLine("Both hops carry that key's signature and start from the same point. The pair is the proof.");
         return ExitFork;
     }
 

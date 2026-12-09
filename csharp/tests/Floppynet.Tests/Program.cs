@@ -10,7 +10,7 @@ if (args is ["--write-vectors"])
     return 0;
 }
 
-// Cheap stamps so the suite runs in seconds. One test below uses the real version-1 cost.
+// Cheap stamps so the suite runs in seconds. One test below uses the real cost.
 var cheap = new StampParams(MemoryKiB: 64, Iterations: 1, DifficultyBits: 2);
 var verify = new VerifyOptions { Stamp = cheap };
 SendOptions Sending(bool sealedUp = true) => new() { Stamp = cheap, Sealed = sealedUp };
@@ -45,8 +45,12 @@ Check.Section("Format constants");
 Check.Run("record sizes match the sketch", () =>
 {
     Check.Equal(120, Format.GenesisSize);
-    Check.Equal(240, Format.HopSize);
-    Check.Equal(176, Format.HopSignedSize);
+    Check.Equal(2, Format.Version);
+    Check.Equal(176, Format.HopSize);
+    Check.Equal(112, Format.HopSignedSize);
+    Check.Equal(128, Format.HopDetailsSize);
+    Check.Equal(304, Format.StoredHopSize);
+    Check.Equal(104, Format.HopNonceOffset);
     Check.Equal(1_474_560, Format.ContentCapBytes);
     Check.Equal(224, Format.MaxEntries);
     Check.Equal(255, Format.MaxNameBytes);
@@ -636,7 +640,7 @@ Check.Run("history stamps are checked when asked, skipped when not", () =>
     Check.Throws(DiskError.BadStamp, () => Disk.Receive(toCarol, carol, new VerifyOptions { Stamp = strict, Stamps = StampCheck.All }));
 });
 
-Check.Run("the real version-1 stamp: mint it and check it", () =>
+Check.Run("the real stamp: mint it and check it", () =>
 {
     var disk = Disk.Mint(alice, now: t0);
     disk.Volume.Put("hello.txt", Text("hello"), t0);
@@ -647,7 +651,7 @@ Check.Run("the real version-1 stamp: mint it and check it", () =>
     clock.Restart();
     var (signature, stamp) = Envelope.Parse(file).CheckOutside();
     var checkMs = clock.ElapsedMilliseconds;
-    Check.True(signature && stamp, "valid under StampParams.V1");
+    Check.True(signature && stamp, "valid under StampParams.Standard");
     Check.True(Disk.Receive(file, bob).Holder.Equals(bob.Public), "received with default options");
     Console.WriteLine($"        (send: {tries} tries, {sendMs} ms; carrier check: {checkMs} ms)");
 });
@@ -715,8 +719,8 @@ Check.Run("truncated, padded and garbage files are rejected cleanly", () =>
         if (i % 2 == 0 && junk.Length >= 16)
         {
             Format.Magic.CopyTo(junk); // get past the signature so the parser is exercised
-            junk[8] = 1; junk[9] = (byte)(i % 4); junk[10] = 0; junk[11] = 0;
-            BitConverter.GetBytes((uint)(junk.Length - 16 - ((i % 4 & 1) != 0 ? 240 : 0))).CopyTo(junk, 12);
+            junk[8] = Format.Version; junk[9] = (byte)(i % 4); junk[10] = 0; junk[11] = 0;
+            BitConverter.GetBytes((uint)(junk.Length - 16 - ((i % 4 & 1) != 0 ? Format.HopSize : 0))).CopyTo(junk, 12);
         }
         Check.Rejects(() => Disk.Receive(junk, bob, verify), $"junk {i}");
         Check.Rejects(() => DiskFile.Load(junk, verify), $"junk {i} at rest");
@@ -730,7 +734,9 @@ Check.Run("header: wrong magic, future version and undefined flags", () =>
     copy[1] = (byte)'X';
     Check.Throws(DiskError.Malformed, () => Envelope.Parse(copy));
     copy = (byte[])toBob.Clone();
-    copy[8] = 2;
+    copy[8] = 3;
+    Check.Throws(DiskError.UnsupportedVersion, () => Envelope.Parse(copy));
+    copy[8] = 0;
     Check.Throws(DiskError.UnsupportedVersion, () => Envelope.Parse(copy));
     copy = (byte[])toBob.Clone();
     copy[9] |= 0x80;
@@ -756,22 +762,171 @@ Check.Run("an envelope cannot be moved onto a different disk", () =>
     FirstTrip(out var openTwo, sealedUp: false);
     var swappedOpen = openOne.Take(head).Concat(openTwo.Skip(head)).ToArray();
     BitConverter.GetBytes((uint)(openTwo.Length - head)).CopyTo(swappedOpen, 12);
-    Check.Throws(DiskError.BrokenChain, () => Disk.Receive(swappedOpen, bob, verify));
+    // the other disk's details do not open this hop's commitment
+    Check.Throws(DiskError.Tampered, () => Disk.Receive(swappedOpen, bob, verify));
 });
 
 Check.Run("contents or label swapped in transit are caught by the hop's hashes", () =>
 {
     var disk = FirstTrip(out _);
-    var hop = Envelope.Parse(disk.Send(alice, bob.Public, Sending(false))).Hop!;
+    var hop = Disk.ReadOpenTransit(disk.Send(alice, bob.Public, Sending(false)), verify).Hop;
+    Check.True(Disk.Receive(Envelope.Build(hop, disk.SerializeState(hop.Details), false), bob, verify).Holder.Equals(bob.Public), "rebuilt as sent");
 
     var changed = Disk.ParseState(disk.SerializeState(), 100);
     changed.Volume.Put("hello.txt", Text("HELLO"), t0);
-    Check.Throws(DiskError.Tampered, () => Disk.Receive(Envelope.Build(hop, changed.SerializeState(), false), bob, verify));
+    Check.Throws(DiskError.Tampered, () => Disk.Receive(Envelope.Build(hop, changed.SerializeState(hop.Details), false), bob, verify));
 
-    var state = disk.SerializeState();
-    int labelAt = Format.GenesisSize + 4;
+    var state = disk.SerializeState(hop.Details);
+    int labelAt = Format.GenesisSize + 4 + Format.HopDetailsSize;
     state[labelAt] ^= 0xFF; // one pixel
     Check.Rejects(() => Disk.Receive(Envelope.Build(hop, state, false), bob, verify), "pixel changed");
+});
+
+// =============================================================================
+Check.Section("Hop details");
+
+Check.Run("a hop commits to its details, and is signed and stamped over its first 112 bytes", () =>
+{
+    var disk = FirstTrip(out var toBob, sealedUp: false);
+    var (_, hop) = Disk.ReadOpenTransit(toBob, verify);
+    var details = hop.Details!;
+    var bytes = hop.Serialize();
+    Check.Equal(Format.HopSize, bytes.Length, "hop size");
+    Check.Equal(Format.HopDetailsSize, details.Serialize().Length, "details size");
+    Check.Bytes(bytes, toBob.AsSpan(Format.HeaderSize, Format.HopSize), "the hop is the 176 bytes after the header");
+    Check.Bytes(alice.Public.Bytes, bytes.AsSpan(0, 32), "from at 0");
+    Check.Bytes(bob.Public.Bytes, bytes.AsSpan(32, 32), "to at 32");
+    Check.Bytes(System.Security.Cryptography.SHA256.HashData([.. "floppynet/details/v2\0"u8, .. details.Serialize()]), bytes.AsSpan(64, 32), "commitment at 64");
+    Check.Equal(t0.AddMinutes(1).ToUnixTimeSeconds(), BitConverter.ToInt64(bytes, 96));
+    Check.Bytes(System.Security.Cryptography.SHA256.HashData(bytes), hop.Hash(), "hash of the 176 bytes");
+    Check.True(alice.Public.Verify([.. "floppynet/hop/v2\0"u8, .. bytes.AsSpan(0, 112)], bytes.AsSpan(112, 64)), "signature over the tag and bytes 0..112");
+    Check.Bytes(Primitives.Argon2id(bytes[..112], "floppynet-stamp2"u8.ToArray(), cheap.MemoryKiB, cheap.Iterations, 32),
+        Stamp.Hash(bytes.AsSpan(0, 112), cheap), "stamp over bytes 0..112 with the stamp2 salt");
+
+    Check.Bytes(disk.Tip, details.Prev, "prev is the tip");
+    Check.Bytes(disk.Volume.Hash(), details.VolumeHash, "volume hash");
+    Check.Bytes(disk.Label.Hash(), details.LabelHash, "label hash");
+    Check.Bytes(details.Serialize().AsSpan(0, 32), details.Salt, "salt first");
+
+    // in transit the state carries the envelope's details after the hops; at rest every hop is stored with its details
+    var transit = disk.SerializeState(details);
+    Check.Bytes(details.Serialize(), transit.AsSpan(Format.GenesisSize + 4, Format.HopDetailsSize), "transit details after the hops");
+    var atBob = Disk.Receive(toBob, bob, verify);
+    var rest = atBob.SerializeState();
+    Check.Bytes(bytes, rest.AsSpan(Format.GenesisSize + 4, Format.HopSize), "stored hop");
+    Check.Bytes(details.Serialize(), rest.AsSpan(Format.GenesisSize + 4 + Format.HopSize, Format.HopDetailsSize), "stored details");
+    Check.Equal(Format.GenesisSize + 4 + Format.StoredHopSize + Format.LabelRecordSize + atBob.Volume.Serialize().Length, rest.Length, "no trailing details at rest");
+});
+
+Check.Run("two sends of the same disk have different commitments, from different salts", () =>
+{
+    var disk = FirstTrip(out _);
+    var one = disk.Send(alice, bob.Public, new SendOptions { Stamp = cheap, Sealed = false, Now = t0 });
+    var two = disk.Send(alice, bob.Public, new SendOptions { Stamp = cheap, Sealed = false, Now = t0 });
+    var a = Disk.ReadOpenTransit(one, verify).Hop;
+    var b = Disk.ReadOpenTransit(two, verify).Hop;
+    Check.True(!a.Details!.Salt.SequenceEqual(b.Details!.Salt), "fresh salt");
+    Check.Bytes(a.Details.Prev, b.Details.Prev, "same prev");
+    Check.Bytes(a.Details.VolumeHash, b.Details.VolumeHash, "same contents");
+    Check.Bytes(a.Details.LabelHash, b.Details.LabelHash, "same label");
+    Check.True(!a.Commitment.SequenceEqual(b.Commitment), "different commitments");
+    Check.True(Forks.IsForkPair(a, b), "and the two are a fork");
+
+    var salts = new HashSet<string>();
+    for (int i = 0; i < 16; i++) salts.Add(Convert.ToHexString(HopDetails.Create(disk.Tip, disk.Volume.Hash(), disk.Label.HashSpan).Salt));
+    Check.Equal(16, salts.Count, "no salt repeats");
+});
+
+Check.Run("a sealed envelope shows nothing about what it holds", () =>
+{
+    var disk = FirstTrip(out var toBob);
+    var atBob = Disk.Receive(toBob, bob, verify);
+    var details = atBob.Chain[0].Details!;
+    foreach (var (name, value) in new[] { ("disk ID", disk.Id.ToArray()), ("volume hash", disk.Volume.Hash()), ("label hash", disk.Label.Hash()), ("salt", details.Salt.ToArray()) })
+        Check.True(toBob.AsSpan().IndexOf(value) < 0, $"the {name} is not in the file");
+});
+
+Check.Run("a commitment that does not match its details is refused", () =>
+{
+    var disk = FirstTrip(out var open, sealedUp: false);
+    var hop = Disk.ReadOpenTransit(open, verify).Hop;
+    foreach (int at in new[] { 0, 31, 32, 64, 96, 127 }) // salt, prev, volume hash, label hash
+    {
+        var wrong = hop.Details!.Serialize();
+        wrong[at] ^= 0x01;
+        var state = disk.SerializeState(HopDetails.Parse(wrong));
+        Check.Throws(DiskError.Tampered, () => Disk.Receive(Envelope.Build(hop, state, false), bob, verify));
+        Check.Throws(DiskError.Tampered, () => Disk.Receive(Envelope.Build(hop, state, true), bob, verify));
+        Check.Throws(DiskError.Tampered, () => Disk.ReadOpenTransit(Envelope.Build(hop, state, false), verify));
+    }
+
+    // in a chain at rest: a stored hop's details changed, even to claim different contents
+    var atBob = Disk.Receive(open, bob, verify);
+    var atCarol = Disk.Receive(atBob.Send(bob, carol.Public, Sending()), carol, verify);
+    var rest = atCarol.SerializeState();
+    int secondDetails = Format.GenesisSize + 4 + Format.StoredHopSize + Format.HopSize;
+    foreach (int at in new[] { 0, 64, 96 })
+    {
+        var copy = (byte[])rest.Clone();
+        copy[secondDetails + at] ^= 0x01;
+        var e = Check.Throws(DiskError.Tampered, () => Disk.ParseState(copy, 100).Verify(verify));
+        Check.True(e.Message.Contains("hop 2"), "names the hop");
+    }
+
+    // a fork proof needs each hop with its own details
+    var other = Disk.ReadOpenTransit(disk.Send(alice, carol.Public, Sending(false)), verify).Hop;
+    Check.True(Forks.IsForkPair(hop, other), "a proof with the right details");
+    Check.True(!Forks.IsForkPair(hop, other.WithDetails(hop.Details!)), "not with another hop's details");
+    Check.True(!Forks.IsForkPair(Envelope.Parse(open).Hop!, other), "not without details");
+});
+
+Check.Run("details whose prev does not chain are refused, though signed and stamped", () =>
+{
+    var disk = FirstTrip(out _);
+    foreach (var prev in new[] { new byte[32], Disk.Mint(alice, now: t0).Id.ToArray() })
+    {
+        var details = HopDetails.Create(prev, disk.Volume.Hash(), disk.Label.HashSpan);
+        var hop = Hop.Create(alice, bob.Public, details, t0, cheap, default, null);
+        Check.True(hop.VerifySignature() && hop.VerifyStamp(cheap) && hop.MatchesDetails, "a well-made hop");
+        Check.Throws(DiskError.BrokenChain, () => Disk.Receive(Envelope.Build(hop, disk.SerializeState(details), true), bob, verify));
+    }
+
+    // in a chain at rest: bob signs hop 2 as if hop 1 had never happened
+    FirstTrip(out var toBob);
+    var atBob = Disk.Receive(toBob, bob, verify);
+    var atCarol = Disk.Receive(atBob.Send(bob, carol.Public, Sending()), carol, verify);
+    var skipping = HopDetails.Create(atBob.Id, atBob.Volume.Hash(), atBob.Label.HashSpan);
+    var skippingHop = Hop.Create(bob, carol.Public, skipping, t0, cheap, default, null);
+    var state = atCarol.SerializeState();
+    int second = Format.GenesisSize + 4 + Format.StoredHopSize;
+    skippingHop.Serialize().CopyTo(state, second);
+    skipping.Serialize().CopyTo(state, second + Format.HopSize);
+    var e = Check.Throws(DiskError.BrokenChain, () => Disk.ParseState(state, 100).Verify(verify));
+    Check.True(e.Message.Contains("Hop 2"), "names the hop");
+});
+
+Check.Run("a version-1 file is refused as an unsupported version", () =>
+{
+    // A version-1 file in transit has a 240-byte hop on the envelope. The version byte is read before anything that depends on it.
+    byte[] V1(byte flags, int hopBytes, int payload)
+    {
+        var file = new byte[Format.HeaderSize + hopBytes + payload];
+        Format.Magic.CopyTo(file);
+        file[8] = 1;
+        file[9] = flags;
+        BitConverter.GetBytes((uint)payload).CopyTo(file, 12);
+        new Random(1).NextBytes(file.AsSpan(Format.HeaderSize));
+        return file;
+    }
+    foreach (var file in new[] { V1(0, 0, 500), V1(1, 240, 500), V1(3, 240, 500) })
+    {
+        Check.Throws(DiskError.UnsupportedVersion, () => Envelope.Parse(file));
+        Check.Throws(DiskError.UnsupportedVersion, () => Disk.Receive(file, bob, verify));
+        Check.Throws(DiskError.UnsupportedVersion, () => DiskFile.Load(file, verify));
+    }
+    FirstTrip(out var current);
+    current[8] = 1;
+    Check.Throws(DiskError.UnsupportedVersion, () => Disk.Receive(current, bob, verify));
 });
 
 // =============================================================================
@@ -796,17 +951,17 @@ Check.Run("a label set by someone who never held the disk is refused", () =>
     var atBob = Disk.Receive(toBob, bob, verify);
     var forged = Label.Create(mallory, atBob.Id, atBob.Tip, Solid(0, 0, 0));
     var state = atBob.SerializeState();
-    forged.Serialize().CopyTo(state, Format.GenesisSize + 4 + Format.HopSize);
+    forged.Serialize().CopyTo(state, Format.GenesisSize + 4 + Format.StoredHopSize);
     Check.Throws(DiskError.BadLabel, () => Disk.ParseState(state, 100).Verify(verify));
 
     // signed by a real past holder, but claiming a moment they were not holding it
     var misdated = Label.Create(alice, atBob.Id, atBob.Tip, Solid(0, 0, 0));
-    misdated.Serialize().CopyTo(state, Format.GenesisSize + 4 + Format.HopSize);
+    misdated.Serialize().CopyTo(state, Format.GenesisSize + 4 + Format.StoredHopSize);
     Check.Throws(DiskError.BadLabel, () => Disk.ParseState(state, 100).Verify(verify));
 
     // set at a point that is not in this disk's history at all
     var nowhere = Label.Create(bob, atBob.Id, new byte[32], Solid(0, 0, 0));
-    nowhere.Serialize().CopyTo(state, Format.GenesisSize + 4 + Format.HopSize);
+    nowhere.Serialize().CopyTo(state, Format.GenesisSize + 4 + Format.StoredHopSize);
     Check.Throws(DiskError.BadLabel, () => Disk.ParseState(state, 100).Verify(verify));
 });
 
@@ -829,7 +984,7 @@ Check.Run("putting an old label back does not restore its 'untouched since' clai
 
     // carol peels bob's label and sticks alice's original record back on, signature and all
     var state = atCarol.SerializeState();
-    alicesLabel.CopyTo(state, Format.GenesisSize + 4 + 2 * Format.HopSize);
+    alicesLabel.CopyTo(state, Format.GenesisSize + 4 + 2 * Format.StoredHopSize);
     var e = Check.Throws(DiskError.BadLabel, () => Disk.ParseState(state, 100).Verify(verify));
     Check.True(e.Message.Contains("hop 2"), "names the hop that carried a different label");
 
@@ -850,21 +1005,23 @@ Check.Run("hops that do not link, or are signed by the wrong key, break the chai
     var state = atCarol.SerializeState();
     int hops = Format.GenesisSize + 4;
 
-    // swap the two hops
+    const int stored = Format.StoredHopSize;
+
+    // swap the two hops, each with its details
     var swapped = (byte[])state.Clone();
-    state.AsSpan(hops, 240).CopyTo(swapped.AsSpan(hops + 240));
-    state.AsSpan(hops + 240, 240).CopyTo(swapped.AsSpan(hops));
+    state.AsSpan(hops, stored).CopyTo(swapped.AsSpan(hops + stored));
+    state.AsSpan(hops + stored, stored).CopyTo(swapped.AsSpan(hops));
     Check.Throws(DiskError.BrokenChain, () => Disk.ParseState(swapped, 100).Verify(verify));
 
     // drop the first hop: bob's hop now follows the genesis, which bob never held
-    var dropped = state.Take(hops - 4).Concat(BitConverter.GetBytes(1u)).Concat(state.Skip(hops + 240)).ToArray();
+    var dropped = state.Take(hops - 4).Concat(BitConverter.GetBytes(1u)).Concat(state.Skip(hops + stored)).ToArray();
     Check.Throws(DiskError.BrokenChain, () => Disk.ParseState(dropped, 100).Verify(verify));
 
-    // mallory appends a hop of her own from a disk she does not hold
+    // mallory appends a hop of her own, with its own matching details, from a disk she does not hold
     var other = Disk.Mint(mallory, now: t0);
-    var malloryHop = Envelope.Parse(other.Send(mallory, mallory.Public, Sending(false))).Hop!;
-    var appended = state.Take(hops - 4).Concat(BitConverter.GetBytes(3u)).Concat(state.Skip(hops).Take(480))
-        .Concat(malloryHop.Serialize()).Concat(state.Skip(hops + 480)).ToArray();
+    var malloryHop = Disk.ReadOpenTransit(other.Send(mallory, mallory.Public, Sending(false)), verify).Hop;
+    var appended = state.Take(hops - 4).Concat(BitConverter.GetBytes(3u)).Concat(state.Skip(hops).Take(2 * stored))
+        .Concat(malloryHop.Serialize()).Concat(malloryHop.Details!.Serialize()).Concat(state.Skip(hops + 2 * stored)).ToArray();
     Check.Throws(DiskError.BrokenChain, () => Disk.ParseState(appended, 100).Verify(verify));
 
     // a different genesis under the same chain
@@ -920,10 +1077,10 @@ Check.Run("an older copy of the same history is not a fork", () =>
 
 Check.Run("two unrelated hops are not a fork proof", () =>
 {
-    FirstTrip(out var one);
-    FirstTrip(out var two);
-    var a = Envelope.Parse(one).Hop!;
-    var b = Envelope.Parse(two).Hop!;
+    FirstTrip(out var one, sealedUp: false);
+    FirstTrip(out var two, sealedUp: false);
+    var a = Disk.ReadOpenTransit(one, verify).Hop;
+    var b = Disk.ReadOpenTransit(two, verify).Hop;
     Check.True(!Forks.IsForkPair(a, b), "different disks");
     Check.True(!Forks.IsForkPair(a, a), "the same hop twice");
 });

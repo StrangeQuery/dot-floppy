@@ -1,4 +1,4 @@
-// The .floppy format, version 1, in JavaScript. See spec/dot-floppy.txt.
+// The .floppy format, version 2, in JavaScript. See spec/dot-floppy.txt.
 // A second implementation of the same bytes as the C# library; test/format.test.mjs checks they agree.
 
 import { ed25519, x25519 } from '@noble/curves/ed25519.js';
@@ -17,7 +17,7 @@ export const Format = Object.freeze({
   publicKeyPrefix: 'floppy:',
   secretKeyPrefix: 'floppy-secret:',
   magic: Uint8Array.of(0x89, 0x46, 0x4c, 0x50, 0x0d, 0x0a, 0x1a, 0x0a),
-  version: 1,
+  version: 2,
   headerSize: 16,
   contentCapBytes: 1_474_560,
   maxEntries: 224,
@@ -32,21 +32,30 @@ export const Format = Object.freeze({
   labelPixelBytes: 320 * 320 * 3,
   labelRecordSize: 320 * 320 * 3 + 128,
   genesisSize: 120,
-  hopSize: 240,
-  hopSignedSize: 176,
-  hopNonceOffset: 168,
+  /** from(32) to(32) commitment(32) time(8) nonce(8) signature(64) */
+  hopSize: 176,
+  /** Everything in a hop before the signature: what is signed and what is stamped. */
+  hopSignedSize: 112,
+  hopCommitmentOffset: 64,
+  hopTimeOffset: 96,
+  hopNonceOffset: 104,
+  /** salt(32) prev(32) volumeHash(32) labelHash(32). The hop commits to them; they travel inside the payload. */
+  hopDetailsSize: 128,
+  /** A hop as the state stores it: hop(176) followed by its details(128). */
+  storedHopSize: 176 + 128,
 });
 
-/** Version 1 stamp cost: 32 MiB, one pass, 5 leading zero bits. */
-export const StampV1 = Object.freeze({ memoryKiB: 32 * 1024, iterations: 1, difficultyBits: 5 });
+/** The format's stamp cost: 32 MiB, one pass, 5 leading zero bits. */
+export const StampStandard = Object.freeze({ memoryKiB: 32 * 1024, iterations: 1, difficultyBits: 5 });
 
 const text = new TextEncoder();
 const strictUtf8 = new TextDecoder('utf-8', { fatal: true });
 const GENESIS_TAG = text.encode('floppynet/genesis/v1\0');
-const HOP_TAG = text.encode('floppynet/hop/v1\0');
+const HOP_TAG = text.encode('floppynet/hop/v2\0');
+const DETAILS_TAG = text.encode('floppynet/details/v2\0');
 const LABEL_TAG = text.encode('floppynet/label/v1\0');
-const SEAL_INFO = text.encode('floppynet/seal/v1');
-const STAMP_SALT = text.encode('floppynet-stamp1');
+const SEAL_INFO = text.encode('floppynet/seal/v2');
+const STAMP_SALT = text.encode('floppynet-stamp2');
 
 export class FloppynetError extends Error {
   /** @param {string} code one of the DiskError names used by the C# library */
@@ -230,9 +239,9 @@ function unseal(keyPair, aad, sealed) {
 
 let wasmWorks = null; // unknown until tried; a sandbox may refuse WebAssembly
 
-/** Argon2id over the 176 signed bytes of a hop. Uses WebAssembly where it can, plain JavaScript where it cannot. */
-export async function stampHash(hopSigned, params = StampV1) {
-  if (hopSigned.length !== Format.hopSignedSize) throw new Error('A stamp is computed over the 176 signed bytes of a hop.');
+/** Argon2id over the 112 signed bytes of a hop. Uses WebAssembly where it can, plain JavaScript where it cannot. */
+export async function stampHash(hopSigned, params = StampStandard) {
+  if (hopSigned.length !== Format.hopSignedSize) throw new Error('A stamp is computed over the 112 signed bytes of a hop.');
   if (wasmWorks !== false) {
     try {
       const out = await argon2idWasm({
@@ -263,11 +272,11 @@ export function leadingZeroBits(hash) {
   return bits;
 }
 
-export const checkStamp = async (hopSigned, params = StampV1) =>
+export const checkStamp = async (hopSigned, params = StampStandard) =>
   leadingZeroBits(await stampHash(hopSigned, params)) >= params.difficultyBits;
 
-/** Fills in the nonce of the 176 signed bytes so the stamp checks out. Calls onTry(count) after each attempt. */
-export async function mineStamp(hopSigned, params = StampV1, onTry = null) {
+/** Fills in the nonce of the 112 signed bytes so the stamp checks out. Calls onTry(count) after each attempt. */
+export async function mineStamp(hopSigned, params = StampStandard, onTry = null) {
   const nonce = hopSigned.subarray(Format.hopNonceOffset, Format.hopNonceOffset + 8);
   nonce.set(randomBytes(8));
   for (let tries = 1; ; tries++) {
@@ -285,33 +294,72 @@ export async function mineStamp(hopSigned, params = StampV1, onTry = null) {
 
 // ---- hops -----------------------------------------------------------------------------
 
-export class Hop {
+/**
+ * What a hop hands over. 128 bytes: salt(32) prev(32) volumeHash(32) labelHash(32).
+ * prev is the hash of the previous hop, or the disk ID for the first hop. The salt is fresh random bytes for every
+ * hop, so the commitment on the outside cannot be checked against a guess at the contents.
+ */
+export class HopDetails {
   constructor(bytes) {
-    if (bytes.length !== Format.hopSize) fail('Malformed', 'A hop record is 240 bytes.');
+    if (bytes.length !== Format.hopDetailsSize) fail('Malformed', "A hop's details are 128 bytes.");
     this.bytes = bytes.slice();
-    this.prev = this.bytes.subarray(0, 32);
-    this.from = requirePublicKey(this.bytes.subarray(32, 64));
-    this.to = requirePublicKey(this.bytes.subarray(64, 96));
-    this.volumeHash = this.bytes.subarray(96, 128);
-    this.labelHash = this.bytes.subarray(128, 160);
-    this.time = readTime(this.bytes, 160);
-    this.signature = this.bytes.subarray(176, 240);
-    this.hash = sha256(this.bytes);
+    this.salt = this.bytes.subarray(0, 32);
+    this.prev = this.bytes.subarray(32, 64);
+    this.volumeHash = this.bytes.subarray(64, 96);
+    this.labelHash = this.bytes.subarray(96, 128);
+    /** SHA-256(tag("floppynet/details/v2") || details): the value the hop carries as its commitment. */
+    this.commitment = sha256(DETAILS_TAG, this.bytes);
   }
-  verifySignature() { return verifySignature(this.from, concat(HOP_TAG, this.bytes.subarray(0, 176)), this.signature); }
-  verifyStamp(params = StampV1) { return checkStamp(this.bytes.subarray(0, 176), params); }
 
-  static async create(keyPair, to, prev, volumeHash, labelHash, time, params, onTry) {
+  /** New details with a salt from the platform's secure random source. */
+  static create(prev, volumeHash, labelHash) {
+    return new HopDetails(concat(randomBytes(32), prev, volumeHash, labelHash));
+  }
+}
+
+/**
+ * One change of hands. 176 bytes: from(32) to(32) commitment(32) time(8) nonce(8) signature(64).
+ * The signature is by `from` over the tag and the first 112 bytes; the stamp is an Argon2id hash of the same 112 bytes.
+ * `details` are the HopDetails the hop commits to, where they are known: always for a hop in a disk's chain, and for
+ * an envelope's hop once its payload has been opened. They are null for an envelope's hop read from the outside alone.
+ */
+export class Hop {
+  constructor(bytes, details = null) {
+    if (bytes.length !== Format.hopSize) fail('Malformed', 'A hop record is 176 bytes.');
+    this.bytes = bytes.slice();
+    this.from = requirePublicKey(this.bytes.subarray(0, 32));
+    this.to = requirePublicKey(this.bytes.subarray(32, 64));
+    this.commitment = this.bytes.subarray(Format.hopCommitmentOffset, Format.hopCommitmentOffset + 32);
+    this.time = readTime(this.bytes, Format.hopTimeOffset);
+    this.nonce = this.bytes.subarray(Format.hopNonceOffset, Format.hopNonceOffset + 8);
+    this.signature = this.bytes.subarray(Format.hopSignedSize, Format.hopSize);
+    this.hash = sha256(this.bytes);
+    this.details = details;
+  }
+
+  /** The same hop with its details attached. Whether they match the commitment is checked by verification, not here. */
+  withDetails(details) {
+    const hop = new Hop(this.bytes, details);
+    if (this.tries !== undefined) hop.tries = this.tries;
+    return hop;
+  }
+
+  /** True if the hop's details are known and hash to its commitment. */
+  get matchesDetails() { return this.details !== null && equal(this.details.commitment, this.commitment); }
+
+  verifySignature() { return verifySignature(this.from, concat(HOP_TAG, this.bytes.subarray(0, Format.hopSignedSize)), this.signature); }
+  verifyStamp(params = StampStandard) { return checkStamp(this.bytes.subarray(0, Format.hopSignedSize), params); }
+
+  /** Builds the hop for the given details, stamps it and signs it. The stamp is the slow part. */
+  static async create(keyPair, to, details, time, params = StampStandard, onTry = null) {
     const bytes = new Uint8Array(Format.hopSize);
-    bytes.set(prev, 0);
-    bytes.set(keyPair.publicKey, 32);
-    bytes.set(to, 64);
-    bytes.set(volumeHash, 96);
-    bytes.set(labelHash, 128);
-    writeTime(bytes, 160, time);
-    const tries = await mineStamp(bytes.subarray(0, 176), params, onTry);
-    bytes.set(keyPair.sign(concat(HOP_TAG, bytes.subarray(0, 176))), 176);
-    const hop = new Hop(bytes);
+    bytes.set(keyPair.publicKey, 0);
+    bytes.set(to, 32);
+    bytes.set(details.commitment, Format.hopCommitmentOffset);
+    writeTime(bytes, Format.hopTimeOffset, time);
+    const tries = await mineStamp(bytes.subarray(0, Format.hopSignedSize), params, onTry);
+    bytes.set(keyPair.sign(concat(HOP_TAG, bytes.subarray(0, Format.hopSignedSize))), Format.hopSignedSize);
+    const hop = new Hop(bytes, details);
     hop.tries = tries;
     return hop;
   }
@@ -805,7 +853,8 @@ function inflate(deflated, cap) {
 }
 
 const maxVolumeBytes = 4 + 2 + Format.maxEntries * (1 + Format.maxNameBytes + 12) + Format.contentCapBytes;
-const maxStateBytes = (maxHops) => Format.genesisSize + 4 + maxHops * Format.hopSize + Format.labelRecordSize + maxVolumeBytes;
+const maxStateBytes = (maxHops) =>
+  Format.genesisSize + 4 + maxHops * Format.storedHopSize + Format.hopDetailsSize + Format.labelRecordSize + maxVolumeBytes;
 
 export class Envelope {
   /** Reads the outside of any file. Needs no key and decrypts nothing. */
@@ -833,21 +882,29 @@ export class Envelope {
   }
 
   /** What a carrier can check without opening anything. */
-  async checkOutside(params = StampV1) {
+  async checkOutside(params = StampStandard) {
     if (!this.hop) fail('WrongState', 'This disk is not in transit.');
     return { signatureValid: this.hop.verifySignature(), stampValid: await this.hop.verifyStamp(params) };
   }
 
-  /** The disk as it was carried. Does not verify the history; callers do. */
+  /**
+   * Opens the payload. Returns { disk, details }: the disk as it was carried (for a disk in transit, as the sender
+   * held it, before the envelope's hop is added) and, in transit, the envelope's hop's details, or null at rest.
+   * Does not verify the history; callers do.
+   */
   openCarried(keyPair, maxHops) {
     let deflated = this.payload;
     if (this.isSealed) {
       if (!keyPair) fail('CannotOpen', 'This disk is sealed. Only its recipient can open it.');
       deflated = unseal(keyPair, concat(this.header, this.hop.bytes), this.payload);
     }
-    return Disk.parseState(inflate(deflated, maxStateBytes(maxHops)), maxHops);
+    return readState(inflate(deflated, maxStateBytes(maxHops)), maxHops, this.inTransit);
   }
 
+  /**
+   * Puts a state in a file. For a disk in transit the state has to carry the hop's details after its hops, as
+   * Disk.serializeState(details) writes them.
+   */
   static build(hop, state, isSealed) {
     if (isSealed && !hop) fail('WrongState', 'A disk can only be sealed while in transit.');
     const deflated = deflate(state);
@@ -863,7 +920,7 @@ export class Envelope {
 
 // ---- disk -----------------------------------------------------------------------------
 
-const defaults = (options) => ({ stamp: StampV1, stamps: 'all', maxHops: 100_000, ...options });
+const defaults = (options) => ({ stamp: StampStandard, stamps: 'all', maxHops: 100_000, ...options });
 
 /**
  * A disk at rest. "Having" it means being the key at the end of its chain: anyone with the bytes can read them,
@@ -911,14 +968,14 @@ export class Disk {
   /**
    * Signs the disk over and returns the file to send. Computes the stamp, so it takes a few seconds.
    * The disk object is unchanged: an honest client removes it from the caddy once the file is written.
-   * options: { sealed = true, stamp = StampV1, now, onTry(count) }
+   * options: { sealed = true, stamp = StampStandard, now, onTry(count) }
    */
   async send(keyPair, to, options = {}) {
     this.#requireHolder(keyPair);
     requirePublicKey(to, 'BadKey');
-    const hop = await Hop.create(keyPair, to, this.tip, this.volume.hash(), this.label.hash,
-      options.now ?? nowSeconds(), options.stamp ?? StampV1, options.onTry ?? null);
-    const file = Envelope.build(hop, this.serializeState(), options.sealed ?? true);
+    const details = HopDetails.create(this.tip, this.volume.hash(), this.label.hash);
+    const hop = await Hop.create(keyPair, to, details, options.now ?? nowSeconds(), options.stamp ?? StampStandard, options.onTry ?? null);
+    const file = Envelope.build(hop, this.serializeState(details), options.sealed ?? true);
     return { file, hop, tries: hop.tries };
   }
 
@@ -930,12 +987,15 @@ export class Disk {
     if (!equal(hop.to, keyPair.publicKey)) fail('NotRecipient', 'This disk is addressed to a different key.');
     if (!hop.verifySignature()) fail('BadSignature', "The sender's signature on the envelope is not valid.");
     if (o.stamps !== 'none' && !(await hop.verifyStamp(o.stamp))) fail('BadStamp', 'The envelope is not stamped.');
-    const disk = envelope.openCarried(keyPair, o.maxHops);
-    await disk.#accept(hop, o);
+    const { disk, details } = envelope.openCarried(keyPair, o.maxHops);
+    await disk.#accept(hop.withDetails(details), o);
     return disk;
   }
 
-  /** Reads a disk that was sent open, without being its recipient. */
+  /**
+   * Reads a disk that was sent open, without being its recipient. Returns { carried, hop }: the disk as the sender
+   * held it, and the envelope's hop with its details.
+   */
   static async readOpenTransit(file, options = {}) {
     const o = defaults(options);
     const envelope = Envelope.parse(file);
@@ -943,23 +1003,27 @@ export class Disk {
     if (envelope.isSealed) fail('CannotOpen', 'This disk is sealed. Only its recipient can open it.');
     if (!hop.verifySignature()) fail('BadSignature', "The sender's signature on the envelope is not valid.");
     if (o.stamps !== 'none' && !(await hop.verifyStamp(o.stamp))) fail('BadStamp', 'The envelope is not stamped.');
-    const carried = envelope.openCarried(null, o.maxHops);
-    await Disk.parseState(carried.serializeState(), o.maxHops).#accept(hop, o);
-    return { carried, hop };
+    const { disk: carried, details } = envelope.openCarried(null, o.maxHops);
+    const full = hop.withDetails(details);
+    // Everything is verified on a copy, so `carried` stays as the sender held it.
+    await Disk.parseState(carried.serializeState(), o.maxHops).#accept(full, o);
+    return { carried, hop: full };
   }
 
   async #accept(hop, o) {
     await this.verify({ ...o, stamps: o.stamps === 'all' ? 'all' : 'none' });
-    if (!equal(hop.prev, this.tip)) fail('BrokenChain', "The envelope does not follow from the disk's history.");
+    if (!hop.matchesDetails) fail('Tampered', "The envelope's details are not what the sender signed.");
+    const details = hop.details;
+    if (!equal(details.prev, this.tip)) fail('BrokenChain', "The envelope does not follow from the disk's history.");
     if (!equal(hop.from, this.holder)) fail('BrokenChain', 'The sender was not holding this disk.');
-    if (!equal(hop.volumeHash, this.volume.hash())) fail('Tampered', 'The contents are not what the sender signed.');
-    if (!equal(hop.labelHash, this.label.hash)) fail('Tampered', 'The label is not what the sender signed.');
+    if (!equal(details.volumeHash, this.volume.hash())) fail('Tampered', 'The contents are not what the sender signed.');
+    if (!equal(details.labelHash, this.label.hash)) fail('Tampered', 'The label is not what the sender signed.');
     // The incoming hop counts too, or a disk received at the ceiling would be refused the next time it is read.
     if (this.chain.length >= o.maxHops) fail('Malformed', 'With this hop the chain would be longer than this reader accepts.');
     this.chain.push(hop);
   }
 
-  /** options: { stamp = StampV1, stamps: 'all' | 'latest' | 'none' } */
+  /** options: { stamp = StampStandard, stamps: 'all' | 'latest' | 'none' } */
   async verify(options = {}) {
     const o = defaults(options);
     if (!verifySignature(this.maker, concat(GENESIS_TAG, this.genesis.subarray(0, 56)), this.genesis.subarray(56, 120)))
@@ -968,7 +1032,8 @@ export class Disk {
     let labelPosition = equal(this.label.setAt, this.id) ? -1 : null;
     for (let i = 0; i < this.chain.length; i++) {
       const hop = this.chain[i];
-      if (!equal(hop.prev, prev)) fail('BrokenChain', `Hop ${i + 1} does not follow from the one before it.`);
+      if (!hop.matchesDetails) fail('Tampered', `The details of hop ${i + 1} are not what its sender signed.`);
+      if (!equal(hop.details.prev, prev)) fail('BrokenChain', `Hop ${i + 1} does not follow from the one before it.`);
       if (!equal(hop.from, holder)) fail('BrokenChain', `Hop ${i + 1} is signed by a key that was not holding the disk.`);
       if (!hop.verifySignature()) fail('BadSignature', `The signature on hop ${i + 1} is not valid.`);
       const check = o.stamps === 'all' || (o.stamps === 'latest' && i === this.chain.length - 1);
@@ -982,7 +1047,7 @@ export class Disk {
     const expected = labelPosition < 0 ? this.maker : this.chain[labelPosition].to;
     if (!equal(this.label.setter, expected)) fail('BadLabel', 'The label is signed by a key that was not holding the disk at the time.');
     for (let i = labelPosition + 1; i < this.chain.length; i++) {
-      if (!equal(this.chain[i].labelHash, this.label.hash))
+      if (!equal(this.chain[i].details.labelHash, this.label.hash))
         fail('BadLabel', `The label claims to be untouched since it was set, but hop ${i + 1} carried a different one.`);
     }
   }
@@ -1002,35 +1067,60 @@ export class Disk {
         holder: hop.to,
         since: hop.time,
         receivedFrom: hop.from,
-        senderChangedContents: !equal(hop.volumeHash, i === 0 ? EMPTY_VOLUME_HASH : this.chain[i - 1].volumeHash),
-        senderChangedLabel: i === 0 ? null : !equal(hop.labelHash, this.chain[i - 1].labelHash),
+        senderChangedContents: !equal(hop.details.volumeHash, i === 0 ? EMPTY_VOLUME_HASH : this.chain[i - 1].details.volumeHash),
+        senderChangedLabel: i === 0 ? null : !equal(hop.details.labelHash, this.chain[i - 1].details.labelHash),
       });
     });
     return list;
   }
 
-  serializeState() {
+  /**
+   * The state as a file carries it: genesis(120) hopCount(u32) hops(304 each: hop(176) details(128)), then, in
+   * transit only, the envelope's hop's details(128), then label(307,328) and volume. `transitDetails` are those
+   * details; null for a disk at rest.
+   */
+  serializeState(transitDetails = null) {
     const count = new Uint8Array(4);
     view(count).setUint32(0, this.chain.length, true);
-    return concat(this.genesis, count, ...this.chain.map((hop) => hop.bytes), this.label.record, this.volume.serialize());
+    const hops = this.chain.flatMap((hop) => [hop.bytes, hop.details.bytes]);
+    const extra = transitDetails ? [transitDetails.bytes] : [];
+    return concat(this.genesis, count, ...hops, ...extra, this.label.record, this.volume.serialize());
   }
 
+  /** Parses the state of a disk at rest. */
   static parseState(state, maxHops = 100_000) {
-    const short = () => fail('Malformed', 'The file ends before the disk does.');
-    if (state.length < Format.genesisSize + 4) short();
-    const genesis = state.slice(0, Format.genesisSize);
-    const hopCount = view(state).getUint32(Format.genesisSize, true);
-    if (hopCount > maxHops) fail('Malformed', `The disk claims ${hopCount.toLocaleString('en-US')} hops, more than this reader accepts.`);
-    let at = Format.genesisSize + 4;
-    if (at + hopCount * Format.hopSize + Format.labelRecordSize > state.length) short();
-    const chain = [];
-    for (let i = 0; i < hopCount; i++, at += Format.hopSize) chain.push(new Hop(state.subarray(at, at + Format.hopSize)));
-    const label = new Label(state.subarray(at, at + Format.labelRecordSize));
-    at += Format.labelRecordSize;
-    const { volume, end } = Volume.read(state, at);
-    if (end !== state.length) fail('Malformed', "There is extra data after the disk's contents.");
-    return new Disk(genesis, chain, label, volume);
+    return readState(state, maxHops, false).disk;
   }
+}
+
+/**
+ * Reads one state. Returns { disk, details }: a state in transit has the envelope's hop's details after the hops,
+ * returned beside the disk; at rest details is null.
+ */
+function readState(state, maxHops, inTransit) {
+  const short = () => fail('Malformed', 'The file ends before the disk does.');
+  if (state.length < Format.genesisSize + 4) short();
+  const genesis = state.slice(0, Format.genesisSize);
+  const hopCount = view(state).getUint32(Format.genesisSize, true);
+  if (hopCount > maxHops) fail('Malformed', `The disk claims ${hopCount.toLocaleString('en-US')} hops, more than this reader accepts.`);
+  let at = Format.genesisSize + 4;
+  const detailsBytes = inTransit ? Format.hopDetailsSize : 0;
+  if (at + hopCount * Format.storedHopSize + detailsBytes + Format.labelRecordSize > state.length) short();
+  const chain = [];
+  for (let i = 0; i < hopCount; i++, at += Format.storedHopSize) {
+    const details = new HopDetails(state.subarray(at + Format.hopSize, at + Format.storedHopSize));
+    chain.push(new Hop(state.subarray(at, at + Format.hopSize), details));
+  }
+  let transitDetails = null;
+  if (inTransit) {
+    transitDetails = new HopDetails(state.subarray(at, at + Format.hopDetailsSize));
+    at += Format.hopDetailsSize;
+  }
+  const label = new Label(state.subarray(at, at + Format.labelRecordSize));
+  at += Format.labelRecordSize;
+  const { volume, end } = Volume.read(state, at);
+  if (end !== state.length) fail('Malformed', "There is extra data after the disk's contents.");
+  return { disk: new Disk(genesis, chain, label, volume), details: transitDetails };
 }
 
 /** The copy in your own caddy. */
@@ -1040,15 +1130,21 @@ export async function loadAtRest(file, options = {}) {
   const o = defaults(options);
   const envelope = Envelope.parse(file);
   if (envelope.inTransit) fail('WrongState', 'This disk is in transit. Receive it first.');
-  const disk = envelope.openCarried(null, o.maxHops);
+  const { disk } = envelope.openCarried(null, o.maxHops);
   await disk.verify(o);
   return disk;
 }
 
 // ---- forks ----------------------------------------------------------------------------
 
+/**
+ * True if the two hops with their details, on their own, prove a double hand-off: each hop matches its details, the
+ * details have the same prev, the same key signed both, both signatures are valid, and the 176 bytes of the hops
+ * differ. A hop whose details are not known proves nothing.
+ */
 export function isForkPair(x, y) {
-  return !equal(x.bytes, y.bytes) && equal(x.prev, y.prev) && equal(x.from, y.from) && x.verifySignature() && y.verifySignature();
+  return !equal(x.bytes, y.bytes) && x.matchesDetails && y.matchesDetails && equal(x.details.prev, y.details.prev)
+    && equal(x.from, y.from) && x.verifySignature() && y.verifySignature();
 }
 
 /** Compares two histories of the same disk. Null if one is just an older copy of the other. */

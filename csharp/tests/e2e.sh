@@ -106,11 +106,18 @@ must_fail "altered" bob receive tampered.floppy
 python3 - "$sent" "$work/bob/readdressed.floppy" <<'PY'
 import sys
 data = bytearray(open(sys.argv[1], 'rb').read())
-data[16 + 64] ^= 1   # the recipient field of the hop
+data[16 + 32] ^= 1   # the recipient field of the hop
 open(sys.argv[2], 'wb').write(data)
 PY
 if as bob receive readdressed.floppy >/dev/null 2>&1; then die "a re-addressed envelope was accepted"; fi
 ok "refused: a changed recipient"
+python3 - "$sent" "$work/bob/recommitted.floppy" <<'PY'
+import sys
+data = bytearray(open(sys.argv[1], 'rb').read())
+data[16 + 64] ^= 1   # the commitment field of the hop
+open(sys.argv[2], 'wb').write(data)
+PY
+must_fail "signature" bob receive recommitted.floppy
 
 step "Bob receives it, reads it, writes his own README, attaches a file, and passes it on open"
 mv "$sent" "$work/bob/"
@@ -210,5 +217,5 @@ out="$(as alice receive ping-back.floppy --out ping.floppy)"; has "from responde
 out="$(as alice read ping.floppy)"; has "Anyone there?" "$out"; has "Yes, here." "$out"
 ok "the sender gets it back with the line added, below their own"
 
-[ "$pass" -eq 51 ] || die "expected 51 checks, ran $pass"
+[ "$pass" -eq 52 ] || die "expected 52 checks, ran $pass"
 printf '\nAll %d end-to-end checks passed.\n' "$pass"
