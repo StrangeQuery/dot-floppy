@@ -12,6 +12,24 @@ let quickSend = SendOptions(stamp: quick)
 let repoRoot = URL(fileURLWithPath: #filePath).resolvingSymlinksInPath().deletingLastPathComponent().deletingLastPathComponent()
     .deletingLastPathComponent().deletingLastPathComponent()
 
+/// Record sizes for suite 1 keys and a kind 1 stamp, from the spec's layouts. The format itself has no fixed sizes:
+/// keys, signatures and stamps say their own lengths.
+enum Size {
+    static let key = 3 + 32
+    static let signature = 2 + 64
+    static let stamp = 3 + 14
+    static let genesis = key + 16 + 8 + signature                       // 125
+    static let hopTo = key                                              // 35
+    static let hopCommitment = 2 * key                                  // 70
+    static let hopTime = hopCommitment + 32                             // 102
+    static let hopStamp = hopTime + 8                                   // 110
+    static let hopNonce = hopStamp + stamp - 8                          // 119
+    static let hopSigned = hopStamp + stamp                             // 127
+    static let hop = hopSigned + signature                              // 193
+    static let storedHop = hop + 128                                    // 321
+    static let label = Format.labelPixelBytes + key + 32 + signature    // 307,333
+}
+
 func labelPattern(_ seed: UInt8) -> [UInt8] {
     (0..<Format.labelPixelBytes).map { UInt8(truncatingIfNeeded: $0 / 3 &+ Int(seed)) }
 }
@@ -21,9 +39,9 @@ func labelPattern(_ seed: UInt8) -> [UInt8] {
 @Test func keyTextRoundTripsAndHasTheRightShape() throws {
     let pair = KeyPair.generate()
     let text = pair.publicKey.text
-    #expect(text.hasPrefix("floppy:") && text.count == 62)
+    #expect(text.hasPrefix("floppy:") && text.count == 63)
     #expect(try PublicKey(text: "  \(text.uppercased())\n") == pair.publicKey)
-    #expect(pair.secretText.count == 69)
+    #expect(pair.secretText.count == 70)
     #expect(try KeyPair(secretText: pair.secretText).publicKey == pair.publicKey)
 }
 
@@ -38,14 +56,54 @@ func labelPattern(_ seed: UInt8) -> [UInt8] {
 }
 
 @Test func theBadKeysInTheTestVectorsAreRefused() throws {
-    struct Bad: Decodable { let text: String; let why: String }
+    struct Bad: Decodable { let text: String; let why: String; let unsupported: Bool? }
     struct Shared: Decodable { let badKeys: [Bad] }
     let shared = try JSONDecoder().decode(
         Shared.self, from: Data(contentsOf: repoRoot.appending(path: "spec/vectors/vectors.json")))
     #expect(!shared.badKeys.isEmpty)
     for bad in shared.badKeys {
-        #expect(throws: FloppynetError.self, "\(bad.why)") { try PublicKey(text: bad.text) }
+        do {
+            _ = try PublicKey(text: bad.text)
+            Issue.record("accepted: \(bad.why)")
+        } catch let error as FloppynetError {
+            #expect(error.code == (bad.unsupported == true ? .unsupported : .badKey), "\(bad.why): \(error)")
+        }
     }
+}
+
+@Test func keyTextNamesItsSuiteAndAKeyInARecordSaysItsLength() throws {
+    let pair = KeyPair.generate()
+    #expect(pair.publicKey.suite == 1 && pair.publicKey.encoded == [1, 32, 0] + pair.publicKey.bytes)
+    #expect(Base32.decode(String(pair.publicKey.text.dropFirst(7)))!.prefix(33) == [1] + pair.publicKey.bytes[...])
+    // A key of a suite this reader does not implement is read and compared, and its signatures cannot be checked.
+    let stranger = try PublicKey(suite: 254, bytes: pair.publicKey.bytes)
+    #expect(!stranger.isSupported && stranger != pair.publicKey)
+    #expect(throws: FloppynetError.self) { _ = try stranger.verify([], signature: [UInt8](repeating: 0, count: 64)) }
+    do {
+        _ = try PublicKey(text: stranger.text)
+        Issue.record("suite 254 key text was read")
+    } catch let error as FloppynetError {
+        #expect(error.code == .unsupported)
+    }
+    for reserved: UInt8 in [0, 255] {
+        #expect(throws: FloppynetError.self) { try PublicKey(suite: reserved, bytes: pair.publicKey.bytes) }
+    }
+}
+
+@Test func aSecretKeyKeptInTheVersion2FormIsReadAndReportedAsOld() throws {
+    let pair = KeyPair.generate()
+    let (now, nowOld) = try KeyPair.parseKeptSecret(pair.secretText)
+    #expect(now.publicKey == pair.publicKey && !nowOld)
+
+    // prefix + base32(seed(32) || SHA-256(prefix || seed)[0..2])
+    let prefix = Format.secretKeyPrefix
+    let seed = Base32.decode(String(pair.secretText.dropFirst(prefix.count)))![1..<33].map { $0 }
+    let v2 = prefix + Base32.encode(seed + sha256(Array(prefix.utf8), seed).prefix(2))
+    #expect(v2.count == 69)
+    #expect(throws: FloppynetError.self) { try KeyPair(secretText: v2) }
+    let (kept, old) = try KeyPair.parseKeptSecret("  " + v2 + "\n")
+    #expect(kept.publicKey == pair.publicKey && old)
+    #expect(throws: FloppynetError.self) { try KeyPair.parseKeptSecret(String(v2.dropLast()) + (v2.last == "a" ? "b" : "a")) }
 }
 
 @Test func theIdentityPointIsNotAKey() {
@@ -199,7 +257,7 @@ func plainTextWritesAsTheVectorSays(_ v: RtfVector) {
     let file = try disk.send(alice, to: bob.publicKey, options: quickSend)
     let outside = try Envelope.parse(file)
     #expect(outside.sealed && outside.hop?.from == alice.publicKey && outside.hop?.to == bob.publicKey)
-    #expect(outside.checkOutside(stamp: quick) == (true, true))
+    #expect(try outside.checkOutside(stamp: quick) == (true, true))
 
     var bobs = try Disk.receive(file, as: bob, options: quickVerify)
     #expect(bobs.holder == bob.publicKey && bobs.chain.count == 1 && bobs.id == disk.id)
@@ -239,7 +297,8 @@ func plainTextWritesAsTheVectorSays(_ v: RtfVector) {
     var disk = try Disk.mint(alice)
     try disk.volume.setReadmeText("x")
     let file = try disk.send(alice, to: bob.publicKey, options: quickSend)
-    for offset in [9, 13, 16 + 10, 16 + 40, 16 + 70, 16 + 100, 16 + 108, 16 + 140, 16 + 170, 16 + 176 + 5, file.count - 1] {
+    for offset in [9, 13, 16, 16 + 1, 16 + 10, 16 + 40, 16 + 80, 16 + 105, 16 + Size.hopStamp + 5, 16 + Size.hopNonce + 2,
+                   16 + Size.hopSigned, 16 + 160, 16 + Size.hop - 1, 16 + Size.hop + 5, file.count - 1] {
         var bad = file
         bad[offset] ^= 0x01
         #expect(throws: FloppynetError.self, "byte \(offset)") { _ = try Disk.receive(bad, as: bob, options: quickVerify) }
@@ -269,8 +328,8 @@ func plainTextWritesAsTheVectorSays(_ v: RtfVector) {
     let home = try Disk.receive(try bobs.send(bob, to: alice.publicKey, options: quickSend), as: alice, options: quickVerify)
     // Rebuild Alice's state with the maker's original label: the second hop carried Bob's.
     var state = home.serializeState()
-    let labelStart = Format.genesisSize + 4 + home.chain.count * Format.storedHopSize
-    state.replaceSubrange(labelStart..<labelStart + Format.labelRecordSize, with: original.serialized)
+    let labelStart = Size.genesis + 4 + home.chain.count * Size.storedHop
+    state.replaceSubrange(labelStart..<labelStart + Size.label, with: original.serialized)
     let forged = try Disk.parseState(state, maxHops: 10)
     #expect(throws: FloppynetError.self) { try forged.verify(quickVerify) }
 }
@@ -313,7 +372,7 @@ func plainTextWritesAsTheVectorSays(_ v: RtfVector) {
     #expect(a.details!.prev == b.details!.prev && a.details!.volumeHash == b.details!.volumeHash)
     #expect(a.details!.salt != b.details!.salt && a.commitment != b.commitment)
     #expect(Array(a.details!.prev) == disk.id)
-    #expect(Array(a.commitment) == sha256(Array("floppynet/details/v2".utf8) + [0], a.details!.bytes))
+    #expect(a.commitment == sha256(Array("floppynet/details/v3".utf8) + [0], a.details!.bytes))
 }
 
 @Test func aFileInTransitCarriesTheEnvelopesDetailsAfterTheHops() throws {
@@ -322,14 +381,16 @@ func plainTextWritesAsTheVectorSays(_ v: RtfVector) {
     try disk.volume.setReadmeText("x")
     let atBob = try Disk.receive(try disk.send(alice, to: bob.publicKey, options: quickSend), as: bob, options: quickVerify)
     let file = try atBob.send(bob, to: alice.publicKey, options: SendOptions(sealed: false, stamp: quick))
-    #expect(file.count == 16 + 176 + Int(file.u32(at: 12)))
-    let state = try Primitives.inflate(Array(file[(16 + 176)...]), limit: Int.max)
+    #expect(file.count == 16 + Size.hop + Int(file.u32(at: 12)))
+    let state = try Primitives.inflate(Array(file[(16 + Size.hop)...]), limit: Int.max)
     let volume = atBob.volume.serialize()
-    #expect(state.count == 120 + 4 + 304 + 128 + Format.labelRecordSize + volume.count)
+    #expect(state.count == Size.genesis + 4 + Size.storedHop + 128 + Size.label + volume.count)
     let hop = try Envelope.parse(file).hop!
-    let details = try HopDetails.parse(Array(state[(124 + 304)..<(124 + 304 + 128)]))
+    let hops = Size.genesis + 4
+    let details = try HopDetails.parse(Array(state[(hops + Size.storedHop)..<(hops + Size.storedHop + 128)]))
     #expect(hop.with(details).matchesDetails)
-    #expect(Array(state[124..<124 + 176]) == atBob.chain[0].bytes && Array(state[124 + 176..<124 + 304]) == atBob.chain[0].details!.bytes)
+    #expect(Array(state[hops..<hops + Size.hop]) == atBob.chain[0].bytes)
+    #expect(Array(state[hops + Size.hop..<hops + Size.storedHop]) == atBob.chain[0].details!.bytes)
     // At rest there are no separate details.
     let rest = try Primitives.inflate(Array(DiskFile.save(atBob)[16...]), limit: Int.max)
     #expect(rest.count == state.count - 128)
@@ -340,7 +401,7 @@ func plainTextWritesAsTheVectorSays(_ v: RtfVector) {
     let atBob = try Disk.receive(try Disk.mint(alice).send(alice, to: bob.publicKey, options: quickSend), as: bob, options: quickVerify)
     for offset in [0, 40, 70, 100] {
         var state = atBob.serializeState()
-        state[124 + 176 + offset] ^= 0x01
+        state[Size.genesis + 4 + Size.hop + offset] ^= 0x01
         let forged = try Disk.parseState(state, maxHops: 10)
         #expect(throws: FloppynetError.self, "details byte \(offset)") { try forged.verify(quickVerify) }
         do { try forged.verify(quickVerify) } catch let error as FloppynetError { #expect(error.code == .tampered) }
@@ -382,6 +443,7 @@ func plainTextWritesAsTheVectorSays(_ v: RtfVector) {
         total = tries.value
     }
     #expect(try Envelope.parse(file).checkOutside(stamp: params) == (true, true))
+    #expect(try Envelope.parse(file).hop!.stamp.params == params)
 }
 
 @Test func stampingCanBeCancelled() throws {
@@ -391,6 +453,185 @@ func plainTextWritesAsTheVectorSays(_ v: RtfVector) {
     #expect(throws: FloppynetError.self) {
         _ = try disk.send(alice, to: KeyPair.generate().publicKey, options: SendOptions(stamp: StampParams(memoryKiB: 8, bits: 30), control: control))
     }
+}
+
+/// A hop that states `stated` but whose nonce does not meet its bits. Properly signed.
+private func unpaidHop(_ from: KeyPair, to: PublicKey, details: HopDetails, stated: StampParams) throws -> Hop {
+    var w = ByteWriter()
+    w.append(from.publicKey.encoded)
+    w.append(to.encoded)
+    w.append(details.commitment)
+    w.i64(1_700_000_000)
+    w.append(try StampValue.kind1Template(stated))
+    var signed = w.bytes
+    var nonce: UInt8 = 0
+    repeat {
+        signed[signed.count - 8] = nonce
+        nonce += 1
+    } while Stamp.isValid(signed, params: stated)
+    return try Hop.parse(signed + from.signEncoded(Format.hopTag + signed)).with(details)
+}
+
+/// Fresh details for the first hop of `disk`.
+private func firstHop(_ disk: Disk) -> HopDetails {
+    HopDetails.create(prev: disk.id, volumeHash: disk.volume.hash, labelHash: disk.label.hash)
+}
+
+private func expectRefused(_ code: DiskError, _ comment: Comment? = nil, _ body: () throws -> Void) {
+    do {
+        try body()
+        Issue.record("accepted")
+    } catch let error as FloppynetError {
+        #expect(error.code == code, comment ?? "\(error)")
+    } catch {
+        Issue.record("\(error)")
+    }
+}
+
+@Test func aHopIsSignedAndStampedOverEverythingBeforeItsSignature() throws {
+    let alice = KeyPair.generate(), bob = KeyPair.generate()
+    let disk = try Disk.mint(alice)
+    let file = try disk.send(alice, to: bob.publicKey, options: SendOptions(sealed: false, stamp: quick, now: 1_700_000_060))
+    let (_, hop) = try Disk.readOpenTransit(file, options: quickVerify)
+    let bytes = hop.bytes
+    #expect(bytes.count == Size.hop && Array(file[16..<16 + Size.hop]) == bytes)
+    #expect(Array(bytes[0..<Size.key]) == [1, 32, 0] + alice.publicKey.bytes)
+    #expect(Array(bytes[Size.hopTo..<Size.hopTo + Size.key]) == bob.publicKey.encoded)
+    #expect(Array(bytes[Size.hopCommitment..<Size.hopCommitment + 32]) == sha256(Array("floppynet/details/v3".utf8) + [0], hop.details!.bytes))
+    #expect(bytes.i64(at: Size.hopTime) == 1_700_000_060)
+    var stamp = ByteWriter()
+    stamp.u8(1)
+    stamp.u16(14)
+    stamp.u32(UInt32(quick.memoryKiB))
+    stamp.u8(UInt8(quick.passes))
+    stamp.u8(UInt8(quick.bits))
+    #expect(Array(bytes[Size.hopStamp..<Size.hopStamp + 9]) == stamp.bytes)
+    #expect(Array(bytes[Size.hopSigned..<Size.hopSigned + 2]) == [64, 0])
+    #expect(hop.hash == sha256(bytes))
+    let signed = Array(bytes[0..<Size.hopSigned])
+    #expect(try alice.publicKey.verify(Array("floppynet/hop/v3".utf8) + [0] + signed, signature: Array(bytes[(Size.hopSigned + 2)...])))
+    #expect(Stamp.hash(signed, params: quick)
+        == Argon2.id(password: signed, salt: Array("floppynet-stamp3".utf8), memoryKiB: quick.memoryKiB, passes: 1, lanes: 1, outputLength: 32))
+    #expect(Stamp.isValid(signed, params: quick))
+    #expect(disk.genesis.bytes.count == Size.genesis && disk.label.serialized.count == Size.label)
+}
+
+@Test func aStampBelowTheRecipientsMinimumIsRefusedBeforeItIsOpened() throws {
+    let alice = KeyPair.generate(), bob = KeyPair.generate()
+    let strict = StampParams(memoryKiB: 64, bits: 12)
+    let file = try Disk.mint(alice).send(alice, to: bob.publicKey, options: SendOptions(stamp: StampParams(memoryKiB: 64, bits: 0)))
+    #expect(try Envelope.parse(file).hop!.verifyStamp(), "valid at the 0 bits it states")
+    expectRefused(.badStamp) { _ = try Disk.receive(file, as: bob, options: VerifyOptions(stamp: strict)) }
+    #expect(try Envelope.parse(file).checkOutside(stamp: strict).stampValid == false, "a carrier sees it too")
+    _ = try Disk.receive(file, as: bob, options: VerifyOptions(stamp: strict, stamps: .none))
+}
+
+@Test func aStampThatClaimsMoreWorkThanItDidIsRefused() throws {
+    let alice = KeyPair.generate(), bob = KeyPair.generate()
+    let disk = try Disk.mint(alice)
+    let details = firstHop(disk)
+    let hop = try unpaidHop(alice, to: bob.publicKey, details: details, stated: StampParams(memoryKiB: 64, bits: 12))
+    let file = try Envelope.build(hop: hop, state: disk.serializeState(transitDetails: details), sealed: true)
+    expectRefused(.badStamp) { _ = try Disk.receive(file, as: bob, options: quickVerify) }
+}
+
+@Test func aStampAboveTheCeilingIsRefused() throws {
+    let alice = KeyPair.generate(), bob = KeyPair.generate()
+    let file = try Disk.mint(alice).send(alice, to: bob.publicKey, options: SendOptions(stamp: StampParams(memoryKiB: 64, passes: 2, bits: 2)))
+    var low = quickVerify
+    low.stampCeiling = StampParams(memoryKiB: 64, passes: 1, bits: 255)
+    expectRefused(.badStamp) { _ = try Disk.receive(file, as: bob, options: low) }
+    _ = try Disk.receive(file, as: bob, options: quickVerify)
+}
+
+@Test func theStampsParametersAreSigned() throws {
+    let alice = KeyPair.generate(), bob = KeyPair.generate()
+    var file = try Disk.mint(alice).send(alice, to: bob.publicKey, options: quickSend)
+    file[16 + Size.hopStamp + 8] ^= 1 // bits
+    expectRefused(.badSignature) { _ = try Disk.receive(file, as: bob, options: quickVerify) }
+}
+
+@Test func aStampOfAKindThisReaderDoesNotKnowIsUnsupportedNotMalformed() throws {
+    let alice = KeyPair.generate(), bob = KeyPair.generate()
+    let disk = try Disk.mint(alice)
+    let details = firstHop(disk)
+    var w = ByteWriter()
+    w.append(alice.publicKey.encoded)
+    w.append(bob.publicKey.encoded)
+    w.append(details.commitment)
+    w.i64(1_700_000_000)
+    let front = w.bytes
+    let signed = front + [7, 4, 0, 1, 2, 3, 4]
+    let hop = try Hop.parse(signed + alice.signEncoded(Format.hopTag + signed))
+    #expect(hop.stamp.kind == 7 && hop.stamp.params == nil && hop.stamp.bytes == [1, 2, 3, 4])
+    let file = try Envelope.build(hop: hop, state: disk.serializeState(transitDetails: details), sealed: true)
+    expectRefused(.unsupported) { _ = try Disk.receive(file, as: bob, options: quickVerify) }
+    // Kinds 0 and 255 are reserved; a kind 1 stamp is 14 bytes with at least 8 KiB and one pass.
+    for stamp: [UInt8] in [[0, 4, 0, 1, 2, 3, 4], [255, 0, 0], [1, 13, 0] + [UInt8](repeating: 9, count: 13),
+                           [1, 14, 0, 7, 0, 0, 0, 1, 0] + [UInt8](repeating: 0, count: 8),
+                           [1, 14, 0, 8, 0, 0, 0, 0, 0] + [UInt8](repeating: 0, count: 8)] {
+        let bad = front + stamp
+        expectRefused(.malformed, "\(stamp.prefix(9))") { _ = try Hop.parse(bad + alice.signEncoded(Format.hopTag + bad)) }
+    }
+}
+
+@Test func keysAndSignaturesInARecordAreCheckedAsTheyAreRead() throws {
+    let alice = KeyPair.generate()
+    let genesis = try Disk.mint(alice).genesis.bytes
+    #expect(try Genesis.parse(genesis).maker == alice.publicKey)
+    var suite0 = genesis
+    suite0[0] = 0
+    expectRefused(.malformed) { _ = try Genesis.parse(suite0) }
+    var shortKey = genesis
+    shortKey[1] = 31
+    expectRefused(.malformed) { _ = try Genesis.parse(shortKey) }
+    var neutral = genesis
+    neutral.replaceSubrange(3..<35, with: [1] + [UInt8](repeating: 0, count: 31))
+    expectRefused(.malformed) { _ = try Genesis.parse(neutral) }
+    var longSignature = genesis
+    longSignature[Size.key + 24] = 65
+    expectRefused(.malformed) { _ = try Genesis.parse(longSignature + [0]) }
+    expectRefused(.malformed) { _ = try Genesis.parse(genesis + [0]) }
+    // A key of a suite this reader does not implement is taken as it is, and its signature is not checked for length.
+    var w = ByteWriter()
+    w.u8(254)
+    w.u16(5)
+    w.append([1, 2, 3, 4, 5])
+    w.append([UInt8](repeating: 7, count: 24))
+    w.u16(3)
+    w.append([9, 9, 9])
+    let strange = try Genesis.parse(w.bytes)
+    #expect(strange.maker.suite == 254 && strange.maker.bytes == [1, 2, 3, 4, 5])
+    expectRefused(.unsupported) { _ = try strange.verifySignature() }
+    // A field longer than this reader's ceiling is refused before it is read.
+    var huge = ByteWriter()
+    huge.u8(254)
+    huge.u16(UInt16(Format.maxFieldBytes + 1))
+    expectRefused(.malformed) { _ = try Genesis.parse(huge.bytes + [UInt8](repeating: 0, count: Format.maxFieldBytes + 100)) }
+}
+
+@Test func historyStampsAreCheckedWhenAskedAndSkippedWhenNot() throws {
+    let alice = KeyPair.generate(), bob = KeyPair.generate(), carol = KeyPair.generate()
+    let strict = StampParams(memoryKiB: 64, bits: 12)
+    let disk = try Disk.mint(alice)
+    let details = firstHop(disk)
+    let unpaid = try Envelope.build(hop: try unpaidHop(alice, to: bob.publicKey, details: details, stated: strict),
+                                    state: disk.serializeState(transitDetails: details), sealed: true)
+    let atBob = try Disk.receive(unpaid, as: bob, options: VerifyOptions(stamps: .none))
+    // Bob pays properly for the second hop; the first hop in the history is still unpaid.
+    let toCarol = try atBob.send(bob, to: carol.publicKey, options: SendOptions(stamp: strict))
+    _ = try Disk.receive(toCarol, as: carol, options: VerifyOptions(stamp: strict, stamps: .latest))
+    expectRefused(.badStamp) { _ = try Disk.receive(toCarol, as: carol, options: VerifyOptions(stamp: strict, stamps: .all)) }
+    // A history stamp above the ceiling is skipped, not refused.
+    var low = VerifyOptions(stamp: strict, stamps: .all)
+    low.stampCeiling = StampParams(memoryKiB: 64, passes: 1, bits: 255)
+    // The unpaid hop states 64 KiB and 1 pass: within this ceiling, so it is still checked.
+    expectRefused(.badStamp) { _ = try Disk.receive(toCarol, as: carol, options: low) }
+    low.stampCeiling = StampParams(memoryKiB: 32, passes: 1, bits: 255)
+    // Now both stamps are above the ceiling: the envelope's is refused, the history's would be skipped.
+    expectRefused(.badStamp) { _ = try Disk.receive(toCarol, as: carol, options: low) }
+    let atCarol = try Disk.receive(toCarol, as: carol, options: VerifyOptions(stamp: strict, stamps: .latest))
+    try atCarol.verify(low)
 }
 
 @Test func leadingZeroBitsCountFromTheTopOfByteZero() {

@@ -224,7 +224,7 @@ internal static class KeyText
         var trimmed = text.Trim();
         if (!trimmed.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
             throw new FloppynetException(DiskError.BadKey, $"A {what} starts with \"{prefix}\".");
-        if (!Base32.TryDecode(trimmed.AsSpan(prefix.Length), out var decoded) || decoded.Length < 4)
+        if (!Base32.TryDecode(trimmed.AsSpan(prefix.Length), out var decoded) || decoded.Length < 3)
             throw new FloppynetException(DiskError.BadKey, $"That {what} is the wrong length or has characters that don't belong.");
         var body = decoded.AsSpan(0, decoded.Length - 2);
         if (!decoded.AsSpan(decoded.Length - 2).SequenceEqual(Checksum(prefix, body)))

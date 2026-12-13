@@ -52,6 +52,15 @@ const utf8 = (s) => new TextEncoder().encode(s);
 const solid = (r, g, b) => { const p = new Uint8Array(D.Format.labelPixelBytes); for (let i = 0; i < p.length; i += 3) { p[i] = r; p[i + 1] = g; p[i + 2] = b; } return p; };
 const fromHex = (h) => Uint8Array.from(h.match(/../g), (x) => parseInt(x, 16));
 
+/** Record sizes and offsets for suite 1 keys and a kind 1 stamp, from the spec's layouts. The format itself has no fixed sizes. */
+const Size = (() => {
+  const key = 3 + 32, signature = 2 + 64, stamp = 3 + 14;
+  const hopCommitment = 2 * key, hopTime = hopCommitment + 32, hopStamp = hopTime + 8, hopSigned = hopStamp + stamp;
+  const hop = hopSigned + signature;
+  return { key, signature, stamp, genesis: key + 16 + 8 + signature, hopFrom: 0, hopTo: key, hopCommitment, hopTime, hopStamp,
+    hopNonce: hopSigned - 8, hopSigned, hop, storedHop: hop + 128, label: D.Format.labelPixelBytes + key + 32 + signature };
+})();
+
 const alice = D.KeyPair.generate(), bob = D.KeyPair.generate(), carol = D.KeyPair.generate(), mallory = D.KeyPair.generate();
 
 async function firstTrip(sealed = true) {
@@ -65,10 +74,14 @@ async function firstTrip(sealed = true) {
 // ================================================================================
 section('Layout');
 
-await check('the sizes and offsets of version 2', () => {
+await check('the record sizes of version 3 with suite 1 keys and a kind 1 stamp', async () => {
   const f = D.Format;
-  assert(f.version === 2 && f.hopSize === 176 && f.hopSignedSize === 112 && f.hopDetailsSize === 128, 'version 2, a 176-byte hop, 112 signed, 128 of details');
-  assert(f.storedHopSize === 304 && f.hopCommitmentOffset === 64 && f.hopTimeOffset === 96 && f.hopNonceOffset === 104, 'stored hop and offsets');
+  assert(f.version === 3 && f.hopDetailsSize === 128 && f.suite1 === 1 && f.stampKind1 === 1 && f.stampKind1Size === 14, 'version 3, 128 bytes of details');
+  assert(Size.genesis === 125 && Size.hop === 193 && Size.hopSigned === 127 && Size.storedHop === 321 && Size.hopNonce === 119 && Size.label === 307_333, 'the sizes in the spec');
+  const disk = D.Disk.mint(alice);
+  assert(disk.genesis.length === Size.genesis && disk.label.record.length === Size.label, 'a minted disk has them');
+  const hop = await D.Hop.create(alice, bob.publicKey, D.HopDetails.create(disk.id, disk.volume.hash(), disk.label.hash), 0, cheap);
+  assert(hop.bytes.length === Size.hop && hop.signedBytes.length === Size.hopSigned, 'and so does a hop');
 });
 
 // ================================================================================
@@ -76,31 +89,68 @@ section('Keys');
 
 await check('Ed25519 matches RFC 8032 test vector 1', () => {
   const key = new D.KeyPair(fromHex('9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60'));
-  same(key.publicKey, fromHex('d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a'), 'public key');
+  same(D.keyBytes(key.publicKey), fromHex('d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a'), 'public key');
+  same(key.publicKey, fromHex('012000d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a'), 'its encoding: suite 1, length 32');
   same(key.sign(new Uint8Array(0)), fromHex('e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b'), 'signature');
 });
 
 await check('key text round-trips, tolerates case, and catches typos', async () => {
   const str = alice.toString();
-  assert(str.startsWith('floppy:') && str.length === 62, 'a 62-character public key');
+  assert(str.startsWith('floppy:') && str.length === 63, 'a 63-character public key');
   same(D.parsePublicKey(`  ${str.toUpperCase().replace('FLOPPY:', 'floppy:')}\n`), alice.publicKey);
   const typo = str.slice(0, 20) + (str[20] === 'a' ? 'b' : 'a') + str.slice(21);
   await throws('BadKey', () => D.parsePublicKey(typo));
   await throws('BadKey', () => D.parsePublicKey(alice.toSecretString()));
   same(D.KeyPair.fromSecretString(alice.toSecretString()).publicKey, alice.publicKey);
-  assert(alice.toSecretString().length === 69, 'a 69-character secret key');
+  assert(alice.toSecretString().length === 70, 'a 70-character secret key');
+  same(D.parsePublicKey(`\u00a0${str}\u2028`), alice.publicKey, 'Unicode white space around it is ignored');
+  await throws('BadKey', () => D.parsePublicKey(str.slice(0, 30) + ' ' + str.slice(30)));
+});
+
+await check('a secret key kept in the version 2 form is read, and said to be old', async () => {
+  const prefix = 'floppy-secret:';
+  const seed = Uint8Array.from({ length: 32 }, (_, i) => i * 5 + 1);
+  const b32 = (bytes) => { let out = '', buffer = 0, bits = 0; for (const b of bytes) { buffer = (buffer << 8) | b; bits += 8; while (bits >= 5) { out += 'abcdefghijklmnopqrstuvwxyz234567'[(buffer >> (bits - 5)) & 31]; bits -= 5; } } return bits ? out + 'abcdefghijklmnopqrstuvwxyz234567'[(buffer << (5 - bits)) & 31] : out; };
+  const version2 = prefix + b32(D.concat(seed, D.sha256(utf8(prefix), seed).subarray(0, 2)));
+  assert(version2.length === 69, 'the old form is 69 characters');
+  await throws('BadKey', () => D.KeyPair.fromSecretString(version2));
+  const kept = D.KeyPair.parseKeptSecret(`  ${version2}\n`);
+  assert(kept.old === true, 'said to be old');
+  same(kept.keyPair.publicKey, new D.KeyPair(seed).publicKey, 'the same key');
+  const again = D.KeyPair.parseKeptSecret(kept.keyPair.toSecretString());
+  assert(again.old === false, 'the rewritten text is current');
+  same(again.keyPair.publicKey, kept.keyPair.publicKey, 'and the same key');
+  await throws('BadKey', () => D.KeyPair.parseKeptSecret(version2.slice(0, -1) + (version2.endsWith('a') ? 'b' : 'a')));
+  await throws('BadKey', () => D.KeyPair.parseKeptSecret(alice.toString()));
+});
+
+await check('keys in records say their suite and length; unknown suites are kept, reserved ones refused', async () => {
+  const k = alice.publicKey;
+  assert(k.length === 35 && k[0] === 1 && k[1] === 32 && k[2] === 0 && D.keySuite(k) === 1, 'suite 1, length 32');
+  same(D.encodeKey(1, D.keyBytes(k)), k, 'encodeKey');
+  const stranger = D.encodeKey(254, new Uint8Array(32).fill(9));
+  assert(D.keySuite(stranger) === 254 && D.isValidPublicKey(stranger), 'a key of suite 254 is taken as it is');
+  assert(!D.equal(stranger, D.encodeKey(253, new Uint8Array(32).fill(9))), 'the same bytes in another suite are another key');
+  assert(D.publicKeyToString(stranger).length === 63, 'and can be written as text');
+  await throws('Unsupported', () => D.parsePublicKey(D.publicKeyToString(stranger)));
+  await throws('BadKey', () => D.encodeKey(0, new Uint8Array(32)));
+  await throws('BadKey', () => D.encodeKey(255, new Uint8Array(32)));
+  await throws('BadKey', () => D.encodeKey(1, D.keyBytes(k).subarray(1)));
 });
 
 await check('the bad keys in the test vectors are refused', async () => {
   const shared = JSON.parse(fs.readFileSync(path.join(root, 'spec/vectors/vectors.json'), 'utf8'));
-  for (const bad of shared.badKeys) await throws('BadKey', () => D.parsePublicKey(bad.text));
+  assert(shared.badKeys.length === 8, 'eight bad keys');
+  for (const bad of shared.badKeys) await throws(bad.unsupported ? 'Unsupported' : 'BadKey', () => D.parsePublicKey(bad.text));
 });
 
 await check('degenerate public keys are refused', () => {
+  const suite1 = (bytes) => D.concat(Uint8Array.of(1, bytes.length, 0), bytes);
   const identity = new Uint8Array(32); identity[0] = 1;
-  assert(!D.isValidPublicKey(identity), 'identity point rejected');
-  assert(!D.isValidPublicKey(new Uint8Array(32)), 'zero rejected');
-  assert(!D.isValidPublicKey(new Uint8Array(31)), 'short key rejected');
+  assert(!D.isValidPublicKey(suite1(identity)), 'identity point rejected');
+  assert(!D.isValidPublicKey(suite1(new Uint8Array(32))), 'zero rejected');
+  assert(!D.isValidPublicKey(suite1(new Uint8Array(31))), 'short key rejected');
+  assert(!D.isValidPublicKey(D.keyBytes(alice.publicKey)), 'a bare 32 bytes is not an encoding');
   assert(D.isValidPublicKey(alice.publicKey), 'a real key accepted');
 });
 
@@ -279,7 +329,7 @@ await check('reading RTF never throws, whatever the bytes', () => {
 section('Stamps');
 
 await check('WebAssembly and plain JavaScript Argon2id agree', async () => {
-  const body = new Uint8Array(D.Format.hopSignedSize).map((_, i) => (i * 7) & 0xff);
+  const body = new Uint8Array(Size.hopSigned).map((_, i) => (i * 7) & 0xff);
   D.forceJavaScriptStamps(false);
   const viaWasm = await D.stampHash(body, { memoryKiB: 256, iterations: 1, difficultyBits: 0 });
   assert(D.stampEngine() === 'webassembly', 'WebAssembly engine in use');
@@ -293,7 +343,7 @@ await check('WebAssembly and plain JavaScript Argon2id agree', async () => {
 await check('the miner carries past one byte of nonce instead of circling 256 values', async () => {
   // 14 bits needs about 16,000 tries: far more than one byte of nonce can supply.
   const hard = { memoryKiB: 8, iterations: 1, difficultyBits: 14 };
-  const body = new Uint8Array(D.Format.hopSignedSize).fill(7);
+  const body = new Uint8Array(Size.hopSigned).fill(7);
   const tries = await D.mineStamp(body, hard);
   assert(await D.checkStamp(body, hard), 'mined stamp valid');
   assert(tries > 256, `needed more than 256 tries (took ${tries})`);
@@ -301,7 +351,7 @@ await check('the miner carries past one byte of nonce instead of circling 256 va
 
 await check('a mined stamp checks out and is bound to the hop', async () => {
   const hard = { memoryKiB: 64, iterations: 1, difficultyBits: 9 };
-  const body = new Uint8Array(D.Format.hopSignedSize).map(() => Math.floor(Math.random() * 256));
+  const body = new Uint8Array(Size.hopSigned).map(() => Math.floor(Math.random() * 256));
   let reported = 0;
   const tries = await D.mineStamp(body, hard, (n) => { reported = n; });
   assert(await D.checkStamp(body, hard), 'mined stamp valid');
@@ -362,14 +412,80 @@ await check('only the holder can send or relabel; only the recipient can open', 
   assert(Buffer.from(file).indexOf('hello.txt') < 0, 'no file name visible in a sealed disk');
 });
 
-await check('an unstamped disk is refused', async () => {
+// ================================================================================
+section('Stamps on the wire');
+
+const tagged = (tag, bytes) => D.concat(utf8(tag + '\0'), bytes);
+const T1 = 1_796_000_060;
+const timeBytes = (t) => { const b = new Uint8Array(8); new DataView(b.buffer).setBigInt64(0, BigInt(t), true); return b; };
+const kind1 = (p) => { const b = new Uint8Array(17); b[0] = 1; b[1] = 14; new DataView(b.buffer).setUint32(3, p.memoryKiB, true); b[7] = p.iterations; b[8] = p.difficultyBits; return b; };
+
+/** A hop that states a stamp it did not pay for: its nonce does not meet the stated bits. Properly signed. */
+async function unpaid(from, to, details, stated) {
+  const signed = D.concat(from.publicKey, to, details.commitment, timeBytes(T1), kind1(stated));
+  const dv = new DataView(signed.buffer);
+  let nonce = 0n;
+  do dv.setBigUint64(signed.length - 8, nonce++, true);
+  while (await D.checkStamp(signed, stated));
+  return new D.Hop(D.concat(signed, from.signEncoded(tagged('floppynet/hop/v3', signed))), details);
+}
+
+await check("a stamp below the recipient's minimum is refused before it is opened", async () => {
   const strict = { memoryKiB: 64, iterations: 1, difficultyBits: 12 };
-  let file;
-  do {
-    file = (await D.Disk.mint(alice).send(alice, bob.publicKey, { stamp: { ...cheap, difficultyBits: 0 } })).file;
-  } while (await D.Envelope.parse(file).hop.verifyStamp(strict));
+  const { file } = await D.Disk.mint(alice).send(alice, bob.publicKey, { stamp: { ...cheap, difficultyBits: 0 } });
+  assert(await D.Envelope.parse(file).hop.verifyStamp(), 'valid at the 0 bits it states');
   await throws('BadStamp', () => D.Disk.receive(file, bob, { stamp: strict }));
+  assert(!(await D.Envelope.parse(file).checkOutside(strict)).stampValid, 'a carrier sees it too');
   await D.Disk.receive(file, bob, { stamp: strict, stamps: 'none' });
+});
+
+await check('a stamp that claims more work than it did is refused', async () => {
+  const disk = D.Disk.mint(alice);
+  const details = D.HopDetails.create(disk.tip, disk.volume.hash(), disk.label.hash);
+  const file = D.Envelope.build(await unpaid(alice, bob.publicKey, details, { memoryKiB: 64, iterations: 1, difficultyBits: 12 }), disk.serializeState(details), true);
+  await throws('BadStamp', () => D.Disk.receive(file, bob, opts));
+});
+
+await check('a stamp above the ceiling is refused without being computed', async () => {
+  const { file } = await D.Disk.mint(alice).send(alice, bob.publicKey, { stamp: { memoryKiB: 64, iterations: 2, difficultyBits: 2 } });
+  await throws('BadStamp', () => D.Disk.receive(file, bob, { ...opts, stampCeiling: { memoryKiB: 64, iterations: 1, difficultyBits: 255 } }));
+  await D.Disk.receive(file, bob, opts);
+});
+
+await check("the stamp's parameters are signed: lowering one breaks the signature", async () => {
+  const { file } = await D.Disk.mint(alice).send(alice, bob.publicKey, { stamp: cheap });
+  same(file.subarray(D.Format.headerSize + Size.hopStamp, D.Format.headerSize + Size.hopStamp + 9), kind1(cheap).subarray(0, 9), 'kind 1, length 14, memory, passes, bits');
+  file[D.Format.headerSize + Size.hopStamp + 8] ^= 1; // bits
+  await throws('BadSignature', () => D.Disk.receive(file, bob, opts));
+});
+
+await check("a stamp of a kind this reader doesn't know is unsupported, not malformed", async () => {
+  const disk = D.Disk.mint(alice);
+  const details = D.HopDetails.create(disk.tip, disk.volume.hash(), disk.label.hash);
+  const signed = D.concat(alice.publicKey, bob.publicKey, details.commitment, timeBytes(T1), Uint8Array.of(7, 4, 0, 1, 2, 3, 4));
+  const hop = new D.Hop(D.concat(signed, alice.signEncoded(tagged('floppynet/hop/v3', signed))));
+  assert(hop.stamp.kind === 7 && hop.stamp.params === null && hop.nonce === null, 'kind 7, read as it is');
+  const file = D.Envelope.build(hop, disk.serializeState(details), true);
+  await throws('Unsupported', () => D.Disk.receive(file, bob, opts));
+  await throws('Malformed', () => new D.Hop(D.concat(signed.subarray(0, -7), Uint8Array.of(0, 4, 0, 1, 2, 3, 4), alice.signEncoded(Uint8Array.of(0)))));
+  const short = D.concat(signed.subarray(0, -7), Uint8Array.of(1, 4, 0, 1, 2, 3, 4));
+  await throws('Malformed', () => new D.Hop(D.concat(short, alice.signEncoded(short))));
+});
+
+await check('history stamps are checked when asked, skipped when not', async () => {
+  const strict = { memoryKiB: 64, iterations: 1, difficultyBits: 12 };
+  const disk = D.Disk.mint(alice);
+  const details = D.HopDetails.create(disk.tip, disk.volume.hash(), disk.label.hash);
+  const atBob = await D.Disk.receive(D.Envelope.build(await unpaid(alice, bob.publicKey, details, strict), disk.serializeState(details), true), bob, { stamps: 'none' });
+  // bob pays properly for the second hop; the first hop in the history is still unpaid
+  const toCarol = (await atBob.send(bob, carol.publicKey, { stamp: strict })).file;
+  await D.Disk.receive(toCarol, carol, { stamp: strict, stamps: 'latest' });
+  await throws('BadStamp', () => D.Disk.receive(toCarol, carol, { stamp: strict, stamps: 'all' }));
+  // a stamp further back that is above the ceiling is skipped rather than computed
+  const light = { memoryKiB: 8, iterations: 1, difficultyBits: 2 };
+  const toCarolLight = (await atBob.send(bob, carol.publicKey, { stamp: light })).file;
+  await throws('BadStamp', () => D.Disk.receive(toCarolLight, carol, { stamp: light, stamps: 'all' }));
+  await D.Disk.receive(toCarolLight, carol, { stamp: light, stampCeiling: { memoryKiB: 63, iterations: 1, difficultyBits: 255 }, stamps: 'all' });
 });
 
 // ================================================================================
@@ -414,7 +530,7 @@ await check('truncated and garbage files are rejected cleanly', async () => {
     const junk = new Uint8Array(Math.floor(rand() * 600)).map(() => Math.floor(rand() * 256));
     if (i % 2 === 0 && junk.length >= 16) {
       junk.set(D.Format.magic); junk[8] = D.Format.version; junk[9] = i % 4; junk[10] = junk[11] = 0;
-      new DataView(junk.buffer).setUint32(12, Math.max(0, junk.length - 16 - ((i % 4) & 1 ? D.Format.hopSize : 0)), true);
+      new DataView(junk.buffer).setUint32(12, Math.max(0, junk.length - 16 - ((i % 4) & 1 ? Size.hop : 0)), true);
     }
     await throws(null, () => D.Disk.receive(junk, bob, opts));
     await throws(null, () => D.loadAtRest(junk, opts));
@@ -424,24 +540,26 @@ await check('truncated and garbage files are rejected cleanly', async () => {
 // ================================================================================
 section('Hop details');
 
-const T1 = 1_796_000_060;
-const tagged = (tag, bytes) => D.concat(utf8(tag + '\0'), bytes);
-
-await check('a hop commits to its details, and is signed and stamped over its first 112 bytes', async () => {
+await check('a hop commits to its details, and is signed and stamped over everything before its signature', async () => {
   const { disk, file } = await firstTrip(false);
   const { hop } = await D.Disk.readOpenTransit(file, opts);
   const details = hop.details;
   const bytes = hop.bytes;
-  assert(bytes.length === 176 && details.bytes.length === 128, 'sizes');
-  same(bytes, file.subarray(D.Format.headerSize, D.Format.headerSize + 176), 'the hop is the 176 bytes after the header');
-  same(bytes.subarray(0, 32), alice.publicKey, 'from at 0');
-  same(bytes.subarray(32, 64), bob.publicKey, 'to at 32');
-  same(bytes.subarray(64, 96), D.sha256(tagged('floppynet/details/v2', details.bytes)), 'commitment at 64');
-  assert(new DataView(bytes.buffer, bytes.byteOffset).getBigInt64(96, true) === BigInt(T1) && hop.time === T1, 'time at 96');
-  same(hop.hash, D.sha256(bytes), 'hash of the 176 bytes');
-  assert(ed25519.verify(bytes.subarray(112), tagged('floppynet/hop/v2', bytes.subarray(0, 112)), alice.publicKey), 'signature over the tag and bytes 0..112');
-  same(await D.stampHash(bytes.slice(0, 112), cheap),
-    argon2id(bytes.slice(0, 112), utf8('floppynet-stamp2'), { t: cheap.iterations, m: cheap.memoryKiB, p: 1, dkLen: 32 }), 'stamp over bytes 0..112 with the stamp2 salt');
+  assert(bytes.length === Size.hop && details.bytes.length === 128, 'sizes');
+  same(bytes, file.subarray(D.Format.headerSize, D.Format.headerSize + Size.hop), 'the hop is the 193 bytes after the header');
+  same(bytes.subarray(Size.hopFrom, Size.hopFrom + Size.key), D.concat(Uint8Array.of(1, 32, 0), D.keyBytes(alice.publicKey)), 'from at 0: suite 1, length 32, the key');
+  same(bytes.subarray(Size.hopTo, Size.hopTo + Size.key), bob.publicKey, 'to at 35');
+  same(bytes.subarray(Size.hopCommitment, Size.hopCommitment + 32), D.sha256(tagged('floppynet/details/v3', details.bytes)), 'commitment at 70');
+  assert(new DataView(bytes.buffer, bytes.byteOffset).getBigInt64(Size.hopTime, true) === BigInt(T1) && hop.time === T1, 'time at 102');
+  same(bytes.subarray(Size.hopStamp, Size.hopStamp + 9), kind1(cheap).subarray(0, 9), 'stamp at 110: kind 1, length 14, memory, passes, bits');
+  assert(hop.stamp.kind === 1 && hop.stamp.params.memoryKiB === cheap.memoryKiB && hop.stamp.params.iterations === cheap.iterations
+    && hop.stamp.params.difficultyBits === cheap.difficultyBits, 'the stamp read back');
+  same(hop.nonce, bytes.subarray(Size.hopNonce, Size.hopSigned), 'the nonce ends the signed bytes');
+  same(hop.hash, D.sha256(bytes), 'hash of the whole hop');
+  same(bytes.subarray(Size.hopSigned, Size.hopSigned + 2), Uint8Array.of(64, 0), 'signature length');
+  assert(ed25519.verify(bytes.subarray(Size.hopSigned + 2), tagged('floppynet/hop/v3', bytes.subarray(0, Size.hopSigned)), D.keyBytes(alice.publicKey)), 'signature over the tag and bytes 0..127');
+  same(await D.stampHash(bytes.slice(0, Size.hopSigned), cheap),
+    argon2id(bytes.slice(0, Size.hopSigned), utf8('floppynet-stamp3'), { t: cheap.iterations, m: cheap.memoryKiB, p: 1, dkLen: 32 }), 'stamp over bytes 0..127 with the stamp3 salt');
 
   same(details.prev, disk.tip, 'prev is the tip');
   same(details.volumeHash, disk.volume.hash(), 'volume hash');
@@ -450,13 +568,13 @@ await check('a hop commits to its details, and is signed and stamped over its fi
 
   // in transit the state carries the envelope's details after the hops; at rest every hop is stored with its details
   const transit = disk.serializeState(details);
-  same(transit.subarray(D.Format.genesisSize + 4, D.Format.genesisSize + 4 + 128), details.bytes, 'transit details after the hops');
+  same(transit.subarray(Size.genesis + 4, Size.genesis + 4 + 128), details.bytes, 'transit details after the hops');
   const atBob = await D.Disk.receive(file, bob, opts);
   const rest = atBob.serializeState();
-  const first = D.Format.genesisSize + 4;
-  same(rest.subarray(first, first + 176), bytes, 'stored hop');
-  same(rest.subarray(first + 176, first + 304), details.bytes, 'stored details');
-  assert(rest.length === first + 304 + D.Format.labelRecordSize + atBob.volume.serialize().length, 'no trailing details at rest');
+  const first = Size.genesis + 4;
+  same(rest.subarray(first, first + Size.hop), bytes, 'stored hop');
+  same(rest.subarray(first + Size.hop, first + Size.storedHop), details.bytes, 'stored details');
+  assert(rest.length === first + Size.storedHop + Size.label + atBob.volume.serialize().length, 'no trailing details at rest');
 });
 
 await check('two sends of the same disk have different commitments, from different salts', async () => {
@@ -500,7 +618,7 @@ await check('a commitment that does not match its details is refused', async () 
   const atBob = await D.Disk.receive(open, bob, opts);
   const atCarol = await D.Disk.receive((await atBob.send(bob, carol.publicKey, { stamp: cheap })).file, carol, opts);
   const rest = atCarol.serializeState();
-  const secondDetails = D.Format.genesisSize + 4 + D.Format.storedHopSize + D.Format.hopSize;
+  const secondDetails = Size.genesis + 4 + Size.storedHop + Size.hop;
   for (const at of [0, 64, 96]) {
     const copy = rest.slice();
     copy[secondDetails + at] ^= 0x01;
@@ -520,7 +638,7 @@ await check('details whose prev does not chain are refused, though signed and st
   for (const prev of [new Uint8Array(32), D.Disk.mint(alice).id]) {
     const details = D.HopDetails.create(prev, disk.volume.hash(), disk.label.hash);
     const hop = await D.Hop.create(alice, bob.publicKey, details, T1, cheap);
-    assert(hop.verifySignature() && (await hop.verifyStamp(cheap)) && hop.matchesDetails, 'a well-made hop');
+    assert(hop.verifySignature() && (await hop.verifyStamp()) && hop.matchesDetails, 'a well-made hop');
     await throws('BrokenChain', () => D.Disk.receive(D.Envelope.build(hop, disk.serializeState(details), true), bob, opts));
   }
 
@@ -531,34 +649,55 @@ await check('details whose prev does not chain are refused, though signed and st
   const skipping = D.HopDetails.create(atBob.id, atBob.volume.hash(), atBob.label.hash);
   const skippingHop = await D.Hop.create(bob, carol.publicKey, skipping, T1, cheap);
   const state = atCarol.serializeState();
-  const second = D.Format.genesisSize + 4 + D.Format.storedHopSize;
+  const second = Size.genesis + 4 + Size.storedHop;
   state.set(skippingHop.bytes, second);
-  state.set(skipping.bytes, second + D.Format.hopSize);
+  state.set(skipping.bytes, second + Size.hop);
   const e = await throws('BrokenChain', () => D.Disk.parseState(state, 100).verify(opts));
   assert(e.message.includes('Hop 2'), 'names the hop');
 });
 
-await check('a version-1 file is refused as an unsupported version', async () => {
-  // A version-1 file in transit has a 240-byte hop on the envelope. The version byte is read before anything that depends on it.
-  const v1 = (flags, hopBytes, payload) => {
+await check('version 1 and 2 files are refused as an unsupported version', async () => {
+  // Earlier versions have fixed-size hops on the envelope (240 bytes in version 1, 176 in version 2). The version byte
+  // is read before anything that depends on it.
+  const old = (version, flags, hopBytes, payload) => {
     const file = new Uint8Array(D.Format.headerSize + hopBytes + payload);
     file.set(D.Format.magic);
-    file[8] = 1;
+    file[8] = version;
     file[9] = flags;
     new DataView(file.buffer).setUint32(12, payload, true);
     for (let i = D.Format.headerSize; i < file.length; i++) file[i] = (i * 31 + 7) & 0xff;
     return file;
   };
-  for (const file of [v1(0, 0, 500), v1(1, 240, 500), v1(3, 240, 500)]) {
+  for (const file of [old(1, 0, 0, 500), old(1, 1, 240, 500), old(1, 3, 240, 500), old(2, 0, 0, 500), old(2, 1, 176, 500), old(2, 3, 176, 500)]) {
     await throws('UnsupportedVersion', () => D.Envelope.parse(file));
     await throws('UnsupportedVersion', () => D.Disk.receive(file, bob, opts));
     await throws('UnsupportedVersion', () => D.loadAtRest(file, opts));
   }
   const { file: current } = await firstTrip();
-  current[8] = 1;
-  await throws('UnsupportedVersion', () => D.Disk.receive(current, bob, opts));
-  current[8] = 3;
-  await throws('UnsupportedVersion', () => D.Envelope.parse(current));
+  for (const version of [0, 1, 2, 4]) {
+    current[8] = version;
+    await throws('UnsupportedVersion', () => D.Disk.receive(current, bob, opts));
+    await throws('UnsupportedVersion', () => D.Envelope.parse(current));
+  }
+});
+
+await check('a key or signature longer than this reader accepts is malformed before it is read', async () => {
+  const { file } = await firstTrip(false);
+  const copy = file.slice();
+  copy[D.Format.headerSize + 1] = 0x01; copy[D.Format.headerSize + 2] = 0x40; // from: suite 1 with a length of 16,385
+  await throws('Malformed', () => D.Envelope.parse(copy));
+  const stranger = file.slice();
+  stranger[D.Format.headerSize] = 200; // from: suite 200, 32 bytes, taken as it is; the signature is then read by its own length
+  const envelope = D.Envelope.parse(stranger);
+  assert(D.keySuite(envelope.hop.from) === 200, 'a key of an unknown suite parses');
+  await throws('Unsupported', () => envelope.hop.verifySignature());
+  for (const suite of [0, 255]) {
+    stranger[D.Format.headerSize] = suite;
+    await throws('Malformed', () => D.Envelope.parse(stranger));
+  }
+  const wrongLength = file.slice();
+  wrongLength[D.Format.headerSize + Size.hopSigned] = 63; // a suite 1 signature of 63 bytes
+  await throws('Malformed', () => D.Envelope.parse(wrongLength));
 });
 
 // ================================================================================
@@ -570,14 +709,14 @@ await check('labels: wrong size, a stranger, a wrong moment, and an old one put 
   const { file } = await firstTrip();
   const atBob = await D.Disk.receive(file, bob, opts);
   const alicesLabel = atBob.label.record.slice();
-  const labelAt = D.Format.genesisSize + 4 + D.Format.storedHopSize;
+  const labelAt = Size.genesis + 4 + Size.storedHop;
 
   // signed by someone who never held the disk
-  const labelMessage = (pixels, setAt) => D.concat(utf8('floppynet/label/v1\0'), atBob.id, setAt, D.sha256(pixels));
+  const labelMessage = (pixels, setter, setAt) => D.concat(utf8('floppynet/label/v3\0'), atBob.id, setter, setAt, D.sha256(pixels));
   const forge = (key, setAt) => {
     const pixels = solid(0, 0, 0);
     const state = atBob.serializeState();
-    state.set(D.concat(pixels, key.publicKey, setAt, key.sign(labelMessage(pixels, setAt))), labelAt);
+    state.set(D.concat(pixels, key.publicKey, setAt, key.signEncoded(labelMessage(pixels, key.publicKey, setAt))), labelAt);
     return D.Disk.parseState(state);
   };
   await throws('NotHolder', () => atBob.setLabel(mallory, solid(0, 0, 0)));
@@ -589,13 +728,13 @@ await check('labels: wrong size, a stranger, a wrong moment, and an old one put 
   atBob.setLabel(bob, solid(0, 200, 0));
   const atCarol = await D.Disk.receive((await atBob.send(bob, carol.publicKey, { stamp: cheap })).file, carol, opts);
   const state = atCarol.serializeState();
-  state.set(alicesLabel, D.Format.genesisSize + 4 + 2 * D.Format.storedHopSize);
+  state.set(alicesLabel, Size.genesis + 4 + 2 * Size.storedHop);
   const e = await throws('BadLabel', () => D.Disk.parseState(state).verify(opts));
   assert(e.message.includes('hop 2'), 'names the hop that carried a different label');
 
   const other = D.Disk.mint(alice, solid(9, 9, 9));
   const transplanted = D.Disk.mint(alice).serializeState();
-  transplanted.set(other.label.record, D.Format.genesisSize + 4);
+  transplanted.set(other.label.record, Size.genesis + 4);
   await throws(null, () => D.Disk.parseState(transplanted).verify(opts));
 });
 
@@ -614,7 +753,7 @@ await check('hops that do not link break the chain', async () => {
   const atBob = await D.Disk.receive(file, bob, opts);
   const atCarol = await D.Disk.receive((await atBob.send(bob, carol.publicKey, { stamp: cheap })).file, carol, opts);
   const state = atCarol.serializeState();
-  const hops = D.Format.genesisSize + 4, stored = D.Format.storedHopSize;
+  const hops = Size.genesis + 4, stored = Size.storedHop;
   // swap the two hops, each with its details
   const swapped = state.slice();
   swapped.set(state.subarray(hops, hops + stored), hops + stored);
@@ -677,9 +816,13 @@ section('Test vectors');
   await check('the vector keys derive every listed value', () => {
     for (const [name, k] of Object.entries(json.keys)) {
       const key = D.KeyPair.fromSecretString(k.secretText);
-      assert(D.toHex(key.publicKey) === k.public && key.toString() === k.publicText, `${name}'s public key`);
+      assert(k.suite === 1 && key.suite === 1, `${name} is suite 1`);
+      assert(D.toHex(D.keyBytes(key.publicKey)) === k.public && key.toString() === k.publicText, `${name}'s public key`);
+      assert(D.toHex(key.publicKey) === k.encoded, `${name}'s key encoding`);
+      same(D.parsePublicKey(k.publicText), key.publicKey, `${name}'s public key text`);
+      same(new D.KeyPair(fromHex(k.seed)).publicKey, key.publicKey, `${name}'s seed`);
       assert(D.toHex(key.sealingSecret()) === k.x25519Secret, `${name}'s X25519 secret`);
-      assert(D.toHex(ed25519.utils.toMontgomery(key.publicKey)) === k.x25519Public, `${name}'s X25519 public key`);
+      assert(D.toHex(ed25519.utils.toMontgomery(D.keyBytes(key.publicKey))) === k.x25519Public, `${name}'s X25519 public key`);
       assert(D.toHex(x25519.getPublicKey(key.sealingSecret())) === k.x25519Public, `${name}'s X25519 public key, both ways`);
       keys[name] = key;
     }
@@ -697,14 +840,19 @@ section('Test vectors');
         const recipient = keys[entry.receiveAs ?? 'bob'];
         const h = entry.hop;
         assert(D.toHex(bytes.subarray(0, 16)) === entry.header, `${f} header`);
-        assert(D.toHex(hop.bytes) === h.bytes && D.toHex(bytes.subarray(16, 16 + 176)) === h.bytes, `${f} hop bytes`);
+        const hopLength = h.bytes.length / 2;
+        assert(D.toHex(hop.bytes) === h.bytes && D.toHex(bytes.subarray(16, 16 + hopLength)) === h.bytes, `${f} hop bytes`);
         assert(D.toHex(hop.from) === h.from && D.toHex(hop.to) === h.to, `${f} from and to`);
         assert(D.toHex(hop.commitment) === h.commitment, `${f} commitment`);
-        assert(hop.time === h.time && D.toHex(hop.nonce) === h.nonce, `${f} time and nonce`);
+        assert(hop.time === h.time, `${f} time`);
+        const st = hop.stamp;
+        assert(D.toHex(st.encoded) === h.stamp.bytes && st.kind === h.stamp.kind && st.params.memoryKiB === h.stamp.memoryKiB
+          && st.params.iterations === h.stamp.passes && st.params.difficultyBits === h.stamp.bits && D.toHex(hop.nonce) === h.stamp.nonce, `${f} stamp`);
         assert(D.toHex(hop.hash) === h.hash, `${f} hop hash`);
-        assert(D.toHex(tagged('floppynet/hop/v2', hop.bytes.subarray(0, 112))) === h.signedMessage, `${f} signed message`);
+        assert(D.toHex(tagged('floppynet/hop/v3', hop.signedBytes)) === h.signedMessage, `${f} signed message`);
         assert(hop.verifySignature(), `${f} signature`);
-        assert(D.toHex(await D.stampHash(hop.bytes.subarray(0, 112))) === h.stampHash, `${f} stamp hash`);
+        assert(D.toHex(await D.stampHash(hop.signedBytes, st.params)) === h.stampHash, `${f} stamp hash`);
+        assert(await hop.verifyStamp(), `${f} stamp valid`);
         assert(hop.details === null, 'the outside alone has no details');
 
         // The details are inside the payload: open it as the recipient and compare them field by field.
@@ -712,19 +860,19 @@ section('Test vectors');
         const d = entry.details;
         assert(D.toHex(details.bytes) === d.bytes && D.toHex(details.salt) === d.salt && D.toHex(details.prev) === d.prev
           && D.toHex(details.volumeHash) === d.volumeHash && D.toHex(details.labelHash) === d.labelHash, `${f} details`);
-        assert(D.toHex(D.sha256(tagged('floppynet/details/v2', details.bytes))) === h.commitment, `${f} commitment is the hash of the details`);
+        assert(D.toHex(D.sha256(tagged('floppynet/details/v3', details.bytes))) === h.commitment, `${f} commitment is the hash of the details`);
         assert(D.toHex(carried.tip) === d.prev, `${f} prev is the carried tip`);
         assert(D.toHex(D.sha256(carried.serializeState(details))) === entry.stateBytesSha256, `${f} state`);
 
         if (entry.seal) {
           const s = entry.seal;
-          assert(D.toHex(bytes.subarray(0, 16 + 176)) === s.aad, `${f} associated data`);
-          assert(D.toHex(utf8('floppynet/seal/v2')) === s.hkdfInfo, `${f} HKDF info`);
-          const ephemeral = bytes.subarray(16 + 176, 16 + 176 + 32);
+          assert(D.toHex(bytes.subarray(0, 16 + hopLength)) === s.aad, `${f} associated data`);
+          assert(D.toHex(utf8('floppynet/seal/v3')) === s.hkdfInfo, `${f} HKDF info`);
+          const ephemeral = bytes.subarray(16 + hopLength, 16 + hopLength + 32);
           const shared = x25519.getSharedSecret(keys[s.openWith].sealingSecret(), ephemeral);
           assert(D.toHex(ephemeral) === s.ephemeralPublic && D.toHex(shared) === s.shared, `${f} ephemeral key and shared secret`);
-          assert(D.toHex(D.concat(ephemeral, ed25519.utils.toMontgomery(keys[s.openWith].publicKey))) === s.hkdfSalt, `${f} HKDF salt`);
-          assert(D.toHex(hkdf(nobleSha256, shared, fromHex(s.hkdfSalt), utf8('floppynet/seal/v2'), 32)) === s.key, `${f} seal key`);
+          assert(D.toHex(D.concat(ephemeral, ed25519.utils.toMontgomery(D.keyBytes(keys[s.openWith].publicKey)))) === s.hkdfSalt, `${f} HKDF salt`);
+          assert(D.toHex(hkdf(nobleSha256, shared, fromHex(s.hkdfSalt), utf8('floppynet/seal/v3'), 32)) === s.key, `${f} seal key`);
           assert(new DataView(bytes.buffer, bytes.byteOffset).getUint32(12, true) === s.deflatedStateLength + 48, `${f} payload length`);
         }
 
@@ -741,7 +889,7 @@ section('Test vectors');
       }
       assert(disk.idHex === entry.diskId, `${f} disk ID`);
       assert(D.shellColour(disk.id)[1] === entry.shellColour, `${f} shell colour`);
-      assert(D.toHex(disk.genesis) === entry.genesis.bytes && disk.madeAt === entry.genesis.time, `${f} genesis`);
+      assert(D.toHex(disk.genesis) === entry.genesis.bytes && disk.madeAt === entry.genesis.time && D.toHex(disk.maker) === entry.genesis.maker, `${f} genesis`);
       assert(D.toHex(disk.holder) === entry.holder, `${f} holder`);
       assert(disk.chain.map((hop) => D.toHex(hop.hash)).join() === entry.hops.join(), `${f} hops`);
       assert(D.toHex(disk.label.setter) === entry.label.setter && D.toHex(disk.label.setAt) === entry.label.setAt, `${f} label setter`);
@@ -752,6 +900,18 @@ section('Test vectors');
     });
   }
 
+  await check('every unsupported vector parses, and is then refused as unsupported', async () => {
+    assert(json.unsupported.length === 1, 'one unsupported file');
+    for (const u of json.unsupported) {
+      const bytes = read(u.file);
+      const envelope = D.Envelope.parse(bytes);
+      const { disk } = envelope.openCarried(null, 100_000);
+      assert(disk.chain.length === 2 && D.keySuite(disk.chain[0].to) === 254, `${u.file}: parsed, with a key of suite 254 in its chain`);
+      if (u.load) await throws('Unsupported', () => D.loadAtRest(bytes));
+      else await throws('Unsupported', () => D.Disk.receive(bytes, keys[u.receiveAs]));
+    }
+  });
+
   await check('every invalid vector is refused', async () => {
     // The error kinds are this library's, matching the C# library; the vectors only say that each file is refused.
     const expected = { 'bad-tampered.floppy': 'CannotOpen', 'bad-signature.floppy': 'BadSignature', 'bad-stamp.floppy': 'BadStamp',
@@ -761,7 +921,7 @@ section('Test vectors');
   });
 
   await check('the stamp vector', async () => {
-    assert(D.toHex(utf8('floppynet-stamp2')) === json.stamp.salt, 'salt');
+    assert(D.toHex(utf8('floppynet-stamp3')) === json.stamp.salt, 'salt');
     const hash = await D.stampHash(fromHex(json.stamp.password));
     assert(D.toHex(hash) === json.stamp.hash && D.leadingZeroBits(hash) === json.stamp.leadingZeroBits, 'hash');
   });

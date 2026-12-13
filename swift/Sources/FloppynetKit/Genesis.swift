@@ -1,33 +1,47 @@
-/// The maker's record: who made the disk, 16 random bytes, when, and the maker's signature.
-/// The disk ID is SHA-256 of these 120 bytes.
+/// The maker's record: maker(key) random(16) time(8) signature, 125 bytes for a suite 1 maker.
+/// The disk ID is SHA-256 of the whole record.
 public struct Genesis: Sendable {
     public let maker: PublicKey
-    let random: [UInt8]
     /// Unix seconds, the maker's claim.
     public let time: Int64
-    let signature: [UInt8]
+    /// The whole record.
     let bytes: [UInt8]
+    /// How many bytes come before the signature.
+    private let signedLength: Int
+    let signature: [UInt8]
 
     public var diskId: [UInt8] { sha256(bytes) }
 
     static func create(_ maker: KeyPair, time: Int64) -> Genesis {
-        let random = randomBytes(16)
         var signed = ByteWriter()
-        signed.append(maker.publicKey.bytes)
-        signed.append(random)
+        signed.append(maker.publicKey.encoded)
+        signed.append(randomBytes(16))
         signed.i64(time)
-        let signature = maker.sign(Format.genesisTag + signed.bytes)
-        return Genesis(maker: maker.publicKey, random: random, time: time, signature: signature,
-                       bytes: signed.bytes + signature)
+        let signature = maker.signEncoded(Format.genesisTag + signed.bytes)
+        return try! parse(signed.bytes + signature)
     }
 
+    /// Reads one genesis record, leaving the reader after it.
+    static func read(_ r: inout ByteReader) throws -> Genesis {
+        let start = r.position
+        let maker = try r.key("The maker's key")
+        _ = try r.take(16)
+        let time = try r.i64()
+        let signedLength = r.position - start
+        let signature = try r.signature(by: maker)
+        return Genesis(maker: maker, time: time, bytes: r.bytes(from: start), signedLength: signedLength, signature: signature)
+    }
+
+    /// Reads a genesis record that fills `bytes` exactly.
     static func parse(_ bytes: [UInt8]) throws -> Genesis {
-        guard bytes.count == Format.genesisSize else { throw FloppynetError(.malformed, "The maker's record is the wrong size.") }
-        return Genesis(maker: try PublicKey.read(Array(bytes[0..<32])), random: Array(bytes[32..<48]),
-                       time: bytes.i64(at: 48), signature: Array(bytes[56..<120]), bytes: bytes)
+        var r = ByteReader(bytes)
+        let genesis = try read(&r)
+        guard r.atEnd else { throw FloppynetError(.malformed, "The maker's record has extra bytes after its signature.") }
+        return genesis
     }
 
-    func verifySignature() -> Bool {
-        maker.verify(Format.genesisTag + bytes[0..<56], signature: signature)
+    /// Throws `.unsupported` if the maker's suite is one this reader does not implement.
+    func verifySignature() throws -> Bool {
+        try maker.verify(Format.genesisTag + bytes[0..<signedLength], signature: signature)
     }
 }

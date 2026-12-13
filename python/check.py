@@ -2,7 +2,7 @@
 """
 Cross-implementation check: the shared test vectors (spec/vectors) and disks written by the C# command
 line must be read, opened and fully verified by python/read_disk.py, an independent reader built on
-different libraries, and the invalid vectors must be refused.
+different libraries; the invalid vectors must be refused, and the unsupported ones refused as unsupported.
 
     dotnet build -c Release, in csharp/
     pip install pynacl argon2-cffi cryptography
@@ -12,9 +12,14 @@ import hashlib
 import json
 import os
 import pathlib
+import struct
 import subprocess
 import sys
 import tempfile
+import zlib
+
+import nacl.bindings
+import nacl.signing
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 DLL = pathlib.Path(os.environ.get("FLOPPY_DLL", ROOT / "csharp/src/Floppynet.Cli/bin/Release/net11.0/floppy.dll"))
@@ -40,10 +45,21 @@ def refused(read_disk, data, seed=None):
     try:
         read_disk.read(bytes(data), seed)
         return None
+    except read_disk.Unsupported as e:
+        return f"unsupported: {e}"
     except read_disk.Invalid as e:
         return str(e)
     except Exception as e:  # decryption failures, truncated structs, bad UTF-8
         return f"{type(e).__name__}: {e}"
+
+
+def refused_key(read_disk, prefix, text):
+    """True if the key text is refused, as bad or as unsupported."""
+    try:
+        read_disk.parse_key_text(prefix, text)
+        return False
+    except (read_disk.Invalid, read_disk.Unsupported):
+        return True
 
 
 def check_vectors(read_disk):
@@ -51,25 +67,50 @@ def check_vectors(read_disk):
     vectors = json.loads((vectors_dir / "vectors.json").read_text())
     seeds = {name: bytes.fromhex(k["seed"]) for name, k in vectors["keys"].items()}
     disks = {d["file"]: d for d in vectors["disks"] if "state" in d}
+    text = lambda encoded: read_disk.key_text(read_disk.PUBLIC_PREFIX, read_disk.decode_key(bytes.fromhex(encoded)))
 
-    print("\n== The version 2 constants, against the vectors")
+    print("\n== The keys, derived from their seeds")
+    for name, k in vectors["keys"].items():
+        suite, seed = read_disk.parse_key_text(read_disk.SECRET_PREFIX, k["secretText"])
+        public, secret = nacl.bindings.crypto_sign_seed_keypair(seed)
+        key = read_disk.make_key(suite, public)
+        expect(suite == k["suite"] == 1 and seed == seeds[name] and public.hex() == k["public"]
+               and key.encoded.hex() == k["encoded"] and key.encoded[:3] == bytes([1, 32, 0])
+               and read_disk.key_text(read_disk.SECRET_PREFIX, (suite, seed)) == k["secretText"]
+               and read_disk.key_text(read_disk.PUBLIC_PREFIX, key) == k["publicText"] and len(k["publicText"]) == 63
+               and len(k["secretText"]) == 70 and read_disk.parse_key_text(read_disk.PUBLIC_PREFIX, k["publicText"]) == (1, public)
+               and nacl.bindings.crypto_sign_ed25519_sk_to_curve25519(secret).hex() == k["x25519Secret"]
+               and nacl.bindings.crypto_sign_ed25519_pk_to_curve25519(public).hex() == k["x25519Public"],
+               f"{name}: suite 1, its encoding 01 2000 || key, its key text (63 and 70 characters) and its X25519 keys")
+
+    print("\n== The version 3 constants, against the vectors")
     stamp = vectors["stamp"]
     password = bytes.fromhex(stamp["password"])
-    expect(len(password) == read_disk.HOP_SIGNED and bytes.fromhex(stamp["salt"]) == read_disk.STAMP_SALT
-           and read_disk.stamp_hash(password).hex() == stamp["hash"]
-           and read_disk.leading_zero_bits(bytes.fromhex(stamp["hash"])) == stamp["leadingZeroBits"],
-           "the stamp vector: Argon2id over hop bytes 0..112 with salt floppynet-stamp2")
+    expect(bytes.fromhex(stamp["salt"]) == read_disk.STAMP_SALT == b"floppynet-stamp3"
+           and read_disk.stamp_hash(password, 32768, 1).hex() == stamp["hash"]
+           and read_disk.leading_zero_bits(bytes.fromhex(stamp["hash"])) == stamp["leadingZeroBits"]
+           and password == bytes.fromhex(disks["open-to-bob.floppy"]["hop"]["bytes"])[:127],
+           "the stamp vector: Argon2id over open-to-bob's hop before its signature, at 32768 KiB and 1 pass, salt floppynet-stamp3")
     sealed = disks["sealed-to-bob.floppy"]
     hop = bytes.fromhex(sealed["hop"]["bytes"])
-    expect(len(hop) == 176 and bytes.fromhex(sealed["hop"]["signedMessage"]) == b"floppynet/hop/v2\0" + hop[:112],
-           "a hop is 176 bytes, signed over tag(\"floppynet/hop/v2\") || bytes 0..112")
+    parsed = read_disk.parse_hop(read_disk.Reader(hop, "hop"))
+    expect(len(hop) == 193 and parsed["raw"] == hop and len(parsed["signed"]) == 127
+           and bytes.fromhex(sealed["hop"]["signedMessage"]) == b"floppynet/hop/v3\0" + hop[:127]
+           and hop[127:129] == bytes([64, 0]) and parsed["signature"] == hop[129:],
+           "a suite 1 hop with a kind 1 stamp is 193 bytes, signed over tag(\"floppynet/hop/v3\") || every byte before the signature")
+    s = sealed["hop"]["stamp"]
+    expect(hop[110:127].hex() == s["bytes"] and hop[110:113] == bytes([1, 14, 0])
+           and (parsed["stamp"]["kind"], parsed["stamp"]["memory_kib"], parsed["stamp"]["passes"], parsed["stamp"]["bits"],
+                parsed["stamp"]["nonce"].hex()) == (s["kind"], s["memoryKiB"], s["passes"], s["bits"], s["nonce"])
+           and read_disk.stamp_hash(parsed["signed"], s["memoryKiB"], s["passes"]).hex() == sealed["hop"]["stampHash"],
+           "the stamp is kind(1) length(u16) memory passes bits nonce, hashed at the parameters it states")
     details = bytes.fromhex(sealed["details"]["bytes"])
-    expect(len(details) == 128 and hop[64:96] == hashlib.sha256(b"floppynet/details/v2\0" + details).digest()
+    expect(len(details) == 128 and parsed["commitment"] == hashlib.sha256(b"floppynet/details/v3\0" + details).digest()
            == bytes.fromhex(sealed["hop"]["commitment"]),
-           "the commitment is SHA-256 of tag(\"floppynet/details/v2\") || the 128 bytes of details")
-    expect(bytes.fromhex(sealed["seal"]["hkdfInfo"]) == read_disk.SEAL_INFO == b"floppynet/seal/v2"
+           "the commitment is SHA-256 of tag(\"floppynet/details/v3\") || the 128 bytes of details")
+    expect(bytes.fromhex(sealed["seal"]["hkdfInfo"]) == read_disk.SEAL_INFO == b"floppynet/seal/v3"
            and bytes.fromhex(sealed["seal"]["aad"]) == bytes.fromhex(sealed["header"]) + hop,
-           "sealing: HKDF info floppynet/seal/v2, associated data header(16) || hop(176)")
+           "sealing: HKDF info floppynet/seal/v3, associated data header(16) || the whole hop")
 
     print("\n== The valid vectors, read and verified")
     for name, d in disks.items():
@@ -81,68 +122,168 @@ def check_vectors(read_disk):
         got = read_disk.read(data, seed)
         carried = d["hops"]
         same = (got["state"] == d["state"] and got["opened"] and got["disk_id"] == d["diskId"]
-                and got["maker"] == read_disk.key_text("floppy:", bytes.fromhex(d["genesis"]["maker"]))
-                and got["carried_holder"] == read_disk.key_text("floppy:", bytes.fromhex(d["holder"]))
+                and hashlib.sha256(bytes.fromhex(d["genesis"]["bytes"])).hexdigest() == d["diskId"]
+                and got["maker"] == text(d["genesis"]["maker"])
+                and got["carried_holder"] == text(d["holder"])
                 and got["label"]["set_at"] == d["label"]["setAt"]
                 and got["label"]["pixels_sha256"] == d["label"]["pixelsSha256"]
                 and got["label"]["record_sha256"] == d["label"]["recordSha256"]
-                and got["label"]["setter"] == read_disk.key_text("floppy:", bytes.fromhex(d["label"]["setter"]))
+                and got["label"]["setter"] == text(d["label"]["setter"])
                 and got["volume_sha256"] == d["volume"]["sha256"]
                 and got["readme"]["text"] == d["volume"]["plainText"]
                 and [a["name"] for a in got["attachments"]] == [a["name"] for a in d["volume"]["attachments"]]
                 and [a["sha256"] for a in got["attachments"]]
                 == [hashlib.sha256(bytes.fromhex(a["data"])).hexdigest() for a in d["volume"]["attachments"]])
         if "hop" in d:
-            env, det = got["envelope"], got["envelope"]["details"]
-            same = (same and data[:16].hex() == d["header"] and data[16:192].hex() == d["hop"]["bytes"]
-                    and env["hash"] == d["hop"]["hash"] and env["commitment"] == d["hop"]["commitment"]
-                    and env["time"] == d["hop"]["time"] and env["nonce"] == d["hop"]["nonce"]
+            env, det, h = got["envelope"], got["envelope"]["details"], d["hop"]
+            hop_bytes = bytes.fromhex(h["bytes"])
+            same = (same and data[:16].hex() == d["header"] and data[16:16 + len(hop_bytes)] == hop_bytes
+                    and env["length"] == len(hop_bytes)
+                    and env["from"] == text(h["from"]) and env["to"] == text(h["to"])
+                    and env["hash"] == h["hash"] and env["commitment"] == h["commitment"] and env["time"] == h["time"]
+                    and env["stamp_fields"] == {"kind": h["stamp"]["kind"], "memory_kib": h["stamp"]["memoryKiB"],
+                                                "passes": h["stamp"]["passes"], "bits": h["stamp"]["bits"],
+                                                "nonce": h["stamp"]["nonce"]}
                     and det["salt"] == d["details"]["salt"] and det["prev"] == d["details"]["prev"]
                     and det["volume_hash"] == d["details"]["volumeHash"] and det["label_hash"] == d["details"]["labelHash"]
                     and got["state_sha256"] == d["stateBytesSha256"]
-                    and got["chain"] == carried + [d["hop"]["hash"]]
-                    and got["holder"] == read_disk.key_text("floppy:", bytes.fromhex(d["hop"]["to"])))
+                    and got["chain"] == carried + [h["hash"]]
+                    and got["holder"] == text(h["to"]))
         else:
             same = same and got["chain"] == carried and got["holder"] == got["carried_holder"]
         expect(same, f"{name}: {d['state']}, {len(got['chain'])} hop(s), every field as in vectors.json")
+    received = read_disk.read((vectors_dir / "sealed-to-bob.floppy").read_bytes(), seeds["bob"])
+    at_rest = read_disk.read((vectors_dir / "received-by-bob.floppy").read_bytes())
+    expect(all(received[k] == at_rest[k] for k in ("disk_id", "holder", "chain", "label", "volume_sha256", "readme", "attachments")),
+           "sealed-to-bob.floppy received as bob is the disk in received-by-bob.floppy")
+
+    print("\n== The unsupported vectors, parsed and refused as unsupported")
+    for u in vectors["unsupported"]:
+        data = (vectors_dir / u["file"]).read_bytes()
+        seed = None if u.get("load") else seeds[u["receiveAs"]]
+        try:
+            read_disk.read(data, seed)
+            why, unsupported = None, False
+        except read_disk.Unsupported as e:
+            why, unsupported = str(e), True
+        except Exception as e:
+            why, unsupported = f"{type(e).__name__}: {e}", False
+        expect(unsupported, f"{u['file']}: {why}")
+    expect("hop 2" in (refused(read_disk, (vectors_dir / "unknown-suite.floppy").read_bytes()) or ""),
+           "unknown-suite.floppy passes rule 1 and hop 1, and is refused at hop 2's signature")
 
     print("\n== The invalid vectors, refused")
     for bad in vectors["invalid"]:
         why = refused(read_disk, (vectors_dir / bad["file"]).read_bytes(), seeds[bad["receiveAs"]])
-        expect(why is not None, f"{bad['file']} as {bad['receiveAs']}: {why}")
+        expect(why is not None and not why.startswith("unsupported:"), f"{bad['file']} as {bad['receiveAs']}: {why}")
     expect("commitment" in (refused(read_disk, (vectors_dir / "bad-commitment.floppy").read_bytes(), seeds["bob"]) or ""),
            "bad-commitment.floppy is refused because its details do not match the commitment")
     expect("does not follow" in (refused(read_disk, (vectors_dir / "bad-prev.floppy").read_bytes(), seeds["bob"]) or ""),
            "bad-prev.floppy is refused because its details' prev is not the carried disk's tip")
 
-    print("\n== The version 2 rules, on changed copies of the vectors")
+    print("\n== Bad keys and signatures")
+    for bad in vectors["badKeys"]:
+        try:
+            read_disk.parse_key_text(read_disk.PUBLIC_PREFIX, bad["text"])
+            outcome = "accepted"
+        except read_disk.Unsupported:
+            outcome = "unsupported"
+        except read_disk.Invalid:
+            outcome = "bad"
+        expect(outcome == ("unsupported" if bad.get("unsupported") else "bad"), f"refused as {outcome}: {bad['why']}")
+    for sig in vectors["badSignatures"]:
+        key = read_disk.make_key(1, bytes.fromhex(sig["publicKey"]))
+        expect(read_disk.verify(key, bytes.fromhex(sig["message"]), bytes.fromhex(sig["signature"])) == sig["valid"],
+               f"{'accepted' if sig['valid'] else 'refused'}: {sig['why']}")
+    public_text = vectors["keys"]["alice"]["publicText"]
+    expect(read_disk.parse_key_text(read_disk.PUBLIC_PREFIX, "  " + public_text.upper() + " \n")[1].hex()
+           == vectors["keys"]["alice"]["public"], "key text in upper case, inside Unicode white space, is read")
+    expect(refused_key(read_disk, read_disk.SECRET_PREFIX, public_text) and
+           refused_key(read_disk, read_disk.PUBLIC_PREFIX, vectors["keys"]["alice"]["secretText"]),
+           "public key text is refused where secret key text is expected, and the reverse")
+
+    print("\n== The version 3 rules, on changed copies of the vectors")
     minted = (vectors_dir / "minted.floppy").read_bytes()
-    for version in (1, 3):
+    for version in (1, 2, 4):
         old = bytearray(minted)
         old[8] = version
         why = refused(read_disk, old)
-        expect(why is not None and "unsupported version" in why, f"a version {version} header is refused as unsupported")
+        expect(why == f"unsupported: unsupported version {version}", f"a version {version} header is refused as unsupported")
     open_file = bytearray((vectors_dir / "open-to-bob.floppy").read_bytes())
-    for at, field in ((64, "commitment"), (96, "time"), (104, "nonce")):
+    for at, field in ((70, "commitment"), (102, "time"), (113, "stamp's memory"), (118, "stamp's bits"), (119, "nonce")):
         changed = bytearray(open_file)
         changed[16 + at] ^= 1
         why = refused(read_disk, changed)
         expect(why == "envelope signature invalid", f"the signature covers the hop's {field}")
     changed = bytearray(open_file)
-    changed[16 + 112] ^= 1
+    changed[16 + 129] ^= 1
     expect(refused(read_disk, changed) == "envelope signature invalid", "a changed signature is refused")
     expect(refused(read_disk, open_file[:-1]) == "length does not match the header",
-           "the length is checked against a 176-byte hop")
-    rest = bytearray((vectors_dir / "relabelled-by-bob.floppy").read_bytes())
-    state = read_disk.zlib.decompressobj(-15).decompress(bytes(rest[16:]))
-    for at, field, reason in ((124 + 176, "salt", "hop 1 details do not match its commitment"),
-                              (124 + 176 + 32, "prev", "hop 1 details do not match its commitment")):
+           "the length is checked against the hop as it parses")
+
+    def resigned(stamp_bytes):
+        """open-to-bob.floppy with its envelope's stamp replaced and the hop signed again by alice."""
+        hop = bytes(open_file[16:16 + 110]) + stamp_bytes
+        signature = nacl.signing.SigningKey(seeds["alice"]).sign(read_disk.HOP_TAG + hop).signature
+        hop += bytes([64, 0]) + signature
+        return bytes(open_file[:16]) + hop + bytes(open_file[16 + 193:])
+
+    kind1 = lambda memory, passes, bits: bytes([1, 14, 0]) + struct.pack("<IBB", memory, passes, bits) + bytes(8)
+    expect(refused(read_disk, resigned(kind1(32768, 1, 4))) == "envelope stamp below this reader's minimum",
+           "an envelope stamp below the minimum (4 bits) is refused before it is computed")
+    expect(refused(read_disk, resigned(kind1(16384, 1, 5))) == "envelope stamp below this reader's minimum",
+           "an envelope stamp below the minimum (16 MiB) is refused")
+    expect(refused(read_disk, resigned(kind1(2 * 1024 * 1024, 1, 5))) == "envelope stamp above this reader's ceiling",
+           "an envelope stamp above the ceiling (2 GiB) is refused without being computed")
+    expect(refused(read_disk, resigned(kind1(32768, 17, 5))) == "envelope stamp above this reader's ceiling",
+           "an envelope stamp above the ceiling (17 passes) is refused")
+    why = refused(read_disk, resigned(bytes([2, 14, 0]) + bytes(14)))
+    expect(why is not None and why.startswith("unsupported:") and "kind 2" in why,
+           "an envelope stamp of a kind this reader does not implement is refused as unsupported")
+    expect("reserved" in (refused(read_disk, resigned(bytes([0, 14, 0]) + bytes(14))) or ""),
+           "stamp kind 0 is malformed")
+    expect("14 bytes" in (refused(read_disk, resigned(bytes([1, 15, 0]) + kind1(32768, 1, 5)[3:] + bytes(1))) or ""),
+           "a kind 1 stamp of other than 14 bytes is malformed")
+    expect("one pass" in (refused(read_disk, resigned(kind1(32768, 0, 5))) or ""), "a kind 1 stamp of 0 passes is malformed")
+
+    def rest(state):
+        packer = zlib.compressobj(9, zlib.DEFLATED, -15)
+        payload = packer.compress(bytes(state)) + packer.flush()
+        return bytes(minted[:12]) + len(payload).to_bytes(4, "little") + payload
+
+    rest_file = (vectors_dir / "relabelled-by-bob.floppy").read_bytes()
+    state = zlib.decompressobj(-15).decompress(rest_file[16:])
+    for at, field in ((125 + 4 + 193, "salt"), (125 + 4 + 193 + 32, "prev")):
         s2 = bytearray(state)
         s2[at] ^= 1
-        packer = read_disk.zlib.compressobj(9, read_disk.zlib.DEFLATED, -15)
-        payload = packer.compress(bytes(s2)) + packer.flush()
-        file = bytearray(rest[:12]) + len(payload).to_bytes(4, "little") + payload
-        expect(refused(read_disk, file) == reason, f"a disk at rest whose stored hop has a changed {field} in its details is refused")
+        expect(refused(read_disk, rest(s2)) == "hop 1 details do not match its commitment",
+               f"a disk at rest whose stored hop has a changed {field} in its details is refused")
+    minted_state = bytearray(zlib.decompressobj(-15).decompress(minted[16:]))
+    expect(refused(read_disk, rest(minted_state)) is None, "minted.floppy, deflated again, is accepted")
+    order_two = (bytes.fromhex("ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f"))  # y = -1, order 2
+    for change, reason, what in (
+            (lambda s: s.__setitem__(0, 0), "reserved", "a maker's key of suite 0 is malformed"),
+            (lambda s: s.__setitem__(0, 255), "reserved", "a maker's key of suite 255 is malformed"),
+            (lambda s: s.__setitem__(slice(3, 35), order_two), "not a valid key",
+             "a maker's key of order 2 is malformed, before any signature is checked"),
+            (lambda s: s.__setitem__(slice(1, 3), (33).to_bytes(2, "little")), "wrong length",
+             "a suite 1 key of 33 bytes is malformed"),
+            (lambda s: s.__setitem__(slice(59, 61), (63).to_bytes(2, "little")), "wrong length",
+             "a suite 1 signature of 63 bytes is malformed"),
+            (lambda s: s.__setitem__(slice(0, 3), bytes([254]) + (16385).to_bytes(2, "little")), "longer than this reader",
+             "a key longer than 16,384 bytes is refused before it is read"),
+            (lambda s: s.__setitem__(slice(125, 129), (100_001).to_bytes(4, "little")), "more hops",
+             "a hop count above 100,000 is refused")):
+        s2 = bytearray(minted_state)
+        change(s2)
+        why = refused(read_disk, rest(s2))
+        expect(why is not None and reason in why and not why.startswith("unsupported:"), f"{what} ({why})")
+    s2 = bytearray(minted_state)
+    s2[0] = 254
+    why = refused(read_disk, rest(s2))
+    expect(why is not None and why.startswith("unsupported:"),
+           "a maker's key of an unknown suite parses, and the disk is refused as unsupported at rule 1")
+    expect(refused(read_disk, rest(minted_state + b"\0")) is not None, "a byte left over after the volume is malformed")
     sealed_file = (vectors_dir / "sealed-to-bob.floppy").read_bytes()
     expect(refused(read_disk, sealed_file, seeds["alice"]) == "addressed to a different key",
            "a sealed disk is refused by a key it is not addressed to")

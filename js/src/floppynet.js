@@ -1,4 +1,4 @@
-// The .floppy format, version 2, in JavaScript. See spec/dot-floppy.txt.
+// The .floppy format, version 3, in JavaScript. See spec/dot-floppy.txt.
 // A second implementation of the same bytes as the C# library; test/format.test.mjs checks they agree.
 
 import { ed25519, x25519 } from '@noble/curves/ed25519.js';
@@ -11,13 +11,18 @@ import { deflateSync, Inflate, zipSync, unzipSync } from 'fflate';
 
 // ---- constants ------------------------------------------------------------------
 
+/**
+ * Constants of format version 3. Records have no fixed sizes: keys, signatures and stamps say their own lengths.
+ * A suite 1 key is 35 bytes in a record and a suite 1 signature 66, so with a kind 1 stamp a genesis record is 125
+ * bytes, a hop 193 and a label record 307,333.
+ */
 export const Format = Object.freeze({
   fileExtension: '.floppy',
   mediaType: 'application/vnd.floppynet.floppy',
   publicKeyPrefix: 'floppy:',
   secretKeyPrefix: 'floppy-secret:',
   magic: Uint8Array.of(0x89, 0x46, 0x4c, 0x50, 0x0d, 0x0a, 0x1a, 0x0a),
-  version: 2,
+  version: 3,
   headerSize: 16,
   contentCapBytes: 1_474_560,
   maxEntries: 224,
@@ -30,32 +35,41 @@ export const Format = Object.freeze({
   labelEdgeFirstRow: 58,
   labelFrontFirstRow: 73,
   labelPixelBytes: 320 * 320 * 3,
-  labelRecordSize: 320 * 320 * 3 + 128,
-  genesisSize: 120,
-  /** from(32) to(32) commitment(32) time(8) nonce(8) signature(64) */
-  hopSize: 176,
-  /** Everything in a hop before the signature: what is signed and what is stamped. */
-  hopSignedSize: 112,
-  hopCommitmentOffset: 64,
-  hopTimeOffset: 96,
-  hopNonceOffset: 104,
+  /** Ed25519 signing, X25519 sealing with HKDF-SHA256 and ChaCha20-Poly1305. */
+  suite1: 1,
+  /** A suite 1 public key or seed. */
+  suite1KeySize: 32,
+  suite1SignatureSize: 64,
+  /** Argon2id over the hop. */
+  stampKind1: 1,
+  /** memoryKiB(u32) passes(1) bits(1) nonce(8) */
+  stampKind1Size: 14,
   /** salt(32) prev(32) volumeHash(32) labelHash(32). The hop commits to them; they travel inside the payload. */
   hopDetailsSize: 128,
-  /** A hop as the state stores it: hop(176) followed by its details(128). */
-  storedHopSize: 176 + 128,
+  /** This reader's ceiling, not a format limit: the longest key, signature or stamp it takes, whatever its suite or kind. */
+  maxFieldBytes: 16_384,
+  /** This reader's ceiling, not a format limit: the most bytes of hops, details included, it takes in one state. */
+  maxChainBytes: 64 * 1024 * 1024,
 });
 
-/** The format's stamp cost: 32 MiB, one pass, 5 leading zero bits. */
+/**
+ * The recommended stamp, and this reader's minimum for an envelope's stamp: kind 1, 32 MiB, one pass, 5 leading zero
+ * bits. These numbers are a starting point to tune on real phones, not a measured optimum.
+ */
 export const StampStandard = Object.freeze({ memoryKiB: 32 * 1024, iterations: 1, difficultyBits: 5 });
+
+/** This reader's ceiling: checking a stamp costs one hash at its own parameters, so it refuses costlier ones. */
+export const StampCeiling = Object.freeze({ memoryKiB: 1024 * 1024, iterations: 16, difficultyBits: 255 });
 
 const text = new TextEncoder();
 const strictUtf8 = new TextDecoder('utf-8', { fatal: true });
-const GENESIS_TAG = text.encode('floppynet/genesis/v1\0');
-const HOP_TAG = text.encode('floppynet/hop/v2\0');
-const DETAILS_TAG = text.encode('floppynet/details/v2\0');
-const LABEL_TAG = text.encode('floppynet/label/v1\0');
-const SEAL_INFO = text.encode('floppynet/seal/v2');
-const STAMP_SALT = text.encode('floppynet-stamp2');
+const KEY_TAG = text.encode('floppynet/key/v3\0');
+const GENESIS_TAG = text.encode('floppynet/genesis/v3\0');
+const HOP_TAG = text.encode('floppynet/hop/v3\0');
+const DETAILS_TAG = text.encode('floppynet/details/v3\0');
+const LABEL_TAG = text.encode('floppynet/label/v3\0');
+const SEAL_INFO = text.encode('floppynet/seal/v3');
+const STAMP_SALT = text.encode('floppynet-stamp3');
 
 export class FloppynetError extends Error {
   /** @param {string} code one of the DiskError names used by the C# library */
@@ -97,11 +111,144 @@ const view = (bytes) => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteL
 const readTime = (bytes, at) => Number(view(bytes).getBigInt64(at, true));
 const writeTime = (bytes, at, seconds) => view(bytes).setBigInt64(at, BigInt(Math.trunc(seconds)), true);
 const nowSeconds = () => Math.floor(Date.now() / 1000);
+const u16 = (n) => Uint8Array.of(n & 0xff, n >>> 8);
 
 function randomBytes(n) {
   const out = new Uint8Array(n);
   globalThis.crypto.getRandomValues(out);
   return out;
+}
+
+/**
+ * Reads records field by field from bytes, from `at` on. Every length is checked against this reader's ceilings
+ * before anything is read for it. A read past the end is malformed.
+ */
+class RecordReader {
+  constructor(bytes, at = 0) {
+    this.bytes = bytes;
+    this.at = at;
+  }
+
+  read(count) {
+    if (this.at + count > this.bytes.length) fail('Malformed', 'The file ends before the disk does.');
+    const out = this.bytes.subarray(this.at, this.at + count);
+    this.at += count;
+    return out;
+  }
+
+  byte() { return this.read(1)[0]; }
+  u16() { const b = this.read(2); return b[0] | (b[1] << 8); }
+
+  field(length) {
+    if (length > Format.maxFieldBytes)
+      fail('Malformed', `A key, signature or stamp of ${grouped(length)} bytes is longer than this reader accepts.`);
+    return this.read(length);
+  }
+
+  /** suite(1) length(u16) bytes. Returns the whole encoding. A key of a suite this reader implements is checked here. */
+  key(what) {
+    const start = this.at;
+    const suite = this.byte();
+    this.field(this.u16());
+    const encoded = this.bytes.slice(start, this.at);
+    try {
+      return checkKey(encoded);
+    } catch (e) {
+      if (e instanceof FloppynetError && e.code === 'BadKey') fail('Malformed', `${what} is not a valid key.`);
+      throw e;
+    }
+  }
+
+  /** length(u16) bytes, by `signer`; for a suite this reader implements the length is checked. */
+  signature(signer) {
+    const length = this.u16();
+    if (isSupportedSuite(keySuite(signer)) && length !== signatureSize(keySuite(signer)))
+      fail('Malformed', 'A signature is the wrong length for its key.');
+    return this.field(length);
+  }
+
+  /** kind(1) length(u16) bytes. */
+  stamp() {
+    const start = this.at;
+    const kind = this.byte();
+    const bytes = this.field(this.u16());
+    return parseStamp(kind, bytes, this.bytes.subarray(start, this.at));
+  }
+}
+
+const grouped = (n) => n.toLocaleString('en-US');
+
+// ---- suites and keys ------------------------------------------------------------------
+// A public key is passed around as its record encoding: suite(1) length(u16) bytes, a Uint8Array. Two keys are the
+// same key when their encodings are the same bytes, so equal() compares keys.
+
+/** True if this reader implements the suite. */
+export const isSupportedSuite = (suite) => suite === Format.suite1;
+
+const notImplemented = (suite) =>
+  new FloppynetError('Unsupported', `This uses a key of suite ${suite}, which this version of Floppynet doesn't know. A newer version may.`);
+
+function signatureSize(suite) {
+  if (suite === Format.suite1) return Format.suite1SignatureSize;
+  throw notImplemented(suite);
+}
+
+/** The suite of an encoded key. */
+export const keySuite = (key) => key[0];
+/** The key's own bytes, without its suite and length. */
+export const keyBytes = (key) => key.subarray(3);
+
+function isValidEd25519(bytes) {
+  if (!(bytes instanceof Uint8Array) || bytes.length !== 32) return false;
+  try {
+    const point = ed25519.Point.fromBytes(bytes);
+    return !point.isSmallOrder() && point.isTorsionFree();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The record encoding of a key: suite(1) length(u16) bytes. Throws BadKey for suite 0 or 255, and for a suite 1 key
+ * that is not 32 bytes or not a point of full order. A key of a suite this reader does not implement is taken as it is.
+ */
+export function encodeKey(suite, bytes) {
+  if (!Number.isInteger(suite) || suite < 0 || suite > 255) fail('BadKey', 'A suite is a number from 1 to 254.');
+  if (suite === 0 || suite === 255) fail('BadKey', `Suite ${suite} is reserved.`);
+  if (!(bytes instanceof Uint8Array) || bytes.length > 0xffff) fail('BadKey', 'A key is at most 65,535 bytes.');
+  if (suite === Format.suite1) {
+    if (bytes.length !== Format.suite1KeySize) fail('BadKey', 'A suite 1 public key is 32 bytes.');
+    if (!isValidEd25519(bytes)) fail('BadKey', 'Not a valid public key.');
+  }
+  return concat(Uint8Array.of(suite), u16(bytes.length), bytes);
+}
+
+/** Checks a whole key encoding and returns a copy. Throws BadKey. */
+function checkKey(encoded) {
+  if (!(encoded instanceof Uint8Array) || encoded.length < 3) fail('BadKey', 'Not a key.');
+  const length = encoded[1] | (encoded[2] << 8);
+  if (encoded.length !== 3 + length) fail('BadKey', 'Not a key: its length does not match.');
+  return encodeKey(encoded[0], encoded.slice(3));
+}
+
+/** True for a well-formed key encoding: for suite 1, a point on the curve with full order. */
+export function isValidPublicKey(key) {
+  try {
+    checkKey(key);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Verifies a signature under the key's suite. Throws Unsupported for a suite this reader does not implement. */
+function verifyWith(key, message, signature) {
+  if (keySuite(key) !== Format.suite1) throw notImplemented(keySuite(key));
+  try {
+    return ed25519.verify(signature, message, keyBytes(key), { zip215: false });
+  } catch {
+    return false;
+  }
 }
 
 // ---- base32 and key text ------------------------------------------------------------
@@ -135,90 +282,123 @@ function base32Decode(str) {
   return out;
 }
 
-function keyText(prefix, key) {
-  return prefix + base32Encode(concat(key, sha256(text.encode(prefix), key).subarray(0, 2)));
+/** Lowercases ASCII letters only. */
+const asciiLower = (s) => s.replace(/[A-Z]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 32));
+/** Removes characters with the Unicode White_Space property from both ends. */
+const trimWhiteSpace = (s) => String(s).replace(/^\p{White_Space}+|\p{White_Space}+$/gu, '');
+
+/** First two bytes of SHA-256(tag("floppynet/key/v3") || prefix || suite || key). */
+const keyChecksum = (prefix, body) => sha256(KEY_TAG, text.encode(prefix), body).subarray(0, 2);
+
+/** prefix + base32(suite || key || checksum). Key text has no length field: the suite gives the key's length. */
+function keyText(prefix, suite, key) {
+  const body = concat(Uint8Array.of(suite), key);
+  return prefix + base32Encode(concat(body, keyChecksum(prefix, body)));
 }
 
+/** Returns the base32 bytes after the prefix, or null if the text does not start with it or is not base32. */
+function keyTextBytes(prefix, str) {
+  const trimmed = trimWhiteSpace(str);
+  if (asciiLower(trimmed.slice(0, prefix.length)) !== prefix) return { prefixed: false, decoded: null };
+  return { prefixed: true, decoded: base32Decode(trimmed.slice(prefix.length)) };
+}
+
+/** Reads key text. Returns { suite, key }. Throws BadKey, or Unsupported for a well-formed key of a suite this reader does not implement. */
 function parseKeyText(prefix, str, what) {
-  const trimmed = String(str).trim();
-  if (!trimmed.toLowerCase().startsWith(prefix)) fail('BadKey', `A ${what} starts with "${prefix}".`);
-  const decoded = base32Decode(trimmed.slice(prefix.length));
-  if (!decoded || decoded.length !== 34) fail('BadKey', `That ${what} is the wrong length or has characters that don't belong.`);
-  const key = decoded.subarray(0, 32);
-  if (!equal(decoded.subarray(32), sha256(text.encode(prefix), key).subarray(0, 2)))
+  const { prefixed, decoded } = keyTextBytes(prefix, str);
+  if (!prefixed) fail('BadKey', `A ${what} starts with "${prefix}".`);
+  if (!decoded || decoded.length < 3) fail('BadKey', `That ${what} is the wrong length or has characters that don't belong.`);
+  const body = decoded.subarray(0, decoded.length - 2);
+  if (!equal(decoded.subarray(decoded.length - 2), keyChecksum(prefix, body)))
     fail('BadKey', `That ${what} has a typo in it: the checksum doesn't match.`);
-  return key.slice();
+  const suite = body[0];
+  if (suite === 0 || suite === 255) fail('BadKey', `That ${what} names suite ${suite}, which is reserved.`);
+  if (!isSupportedSuite(suite)) throw notImplemented(suite);
+  if (body.length - 1 !== Format.suite1KeySize) fail('BadKey', `That ${what} is the wrong length.`);
+  return { suite, key: body.slice(1) };
 }
 
-/** True for a point on the curve with full order. */
-export function isValidPublicKey(key) {
-  if (!(key instanceof Uint8Array) || key.length !== 32) return false;
-  try {
-    const point = ed25519.Point.fromBytes(key);
-    return !point.isSmallOrder() && point.isTorsionFree();
-  } catch {
-    return false;
-  }
-}
+/** The string people paste to each other: prefix, then base32 of the suite, the key and a two-byte checksum. */
+export const publicKeyToString = (key) => keyText(Format.publicKeyPrefix, keySuite(key), keyBytes(key));
 
-function requirePublicKey(key, context = 'Malformed') {
-  if (!isValidPublicKey(key)) fail(context, context === 'BadKey' ? 'Not a valid public key.' : 'The file names an invalid key.');
-  return key;
-}
-
-export const publicKeyToString = (key) => keyText(Format.publicKeyPrefix, key);
-
+/** Shortened form for display only. */
 export function shortKey(key) {
   const body = publicKeyToString(key).slice(Format.publicKeyPrefix.length);
   return `${Format.publicKeyPrefix}${body.slice(0, 6)}..${body.slice(-4)}`;
 }
 
+/** Reads public key text into a key encoding. Throws BadKey, or Unsupported for a key of a suite this reader does not implement. */
 export function parsePublicKey(str) {
-  return requirePublicKey(parseKeyText(Format.publicKeyPrefix, str, 'public key'), 'BadKey');
+  const { suite, key } = parseKeyText(Format.publicKeyPrefix, str, 'public key');
+  return encodeKey(suite, key);
 }
 
+/** A suite 1 signing key: an Ed25519 seed. The same key opens disks sealed to its public half. */
 export class KeyPair {
   #seed;
   constructor(seed) {
-    if (!(seed instanceof Uint8Array) || seed.length !== 32) fail('BadKey', 'A secret key seed is 32 bytes.');
+    if (!(seed instanceof Uint8Array) || seed.length !== Format.suite1KeySize) fail('BadKey', 'A secret key seed is 32 bytes.');
     this.#seed = seed.slice();
-    this.publicKey = ed25519.getPublicKey(this.#seed);
+    this.suite = Format.suite1;
+    /** The public key as records write it: suite(1) length(u16) bytes. */
+    this.publicKey = encodeKey(Format.suite1, ed25519.getPublicKey(this.#seed));
   }
   static generate() { return new KeyPair(randomBytes(32)); }
-  static fromSecretString(str) { return new KeyPair(parseKeyText(Format.secretKeyPrefix, str, 'secret key')); }
-  toSecretString() { return keyText(Format.secretKeyPrefix, this.#seed); }
+  static fromSecretString(str) { return new KeyPair(parseKeyText(Format.secretKeyPrefix, str, 'secret key').key); }
+
+  /**
+   * Reads a secret key an app kept for its own user: key text of this version, or the version 2 form (prefix, then
+   * base32 of seed(32) and SHA-256(prefix || seed)[0..2]), which older apps wrote. The seed is the same either way.
+   * Returns { keyPair, old }: old says the text was the old form, so the caller can write it back as toSecretString().
+   * For keys an app kept, not for text a person pastes.
+   */
+  static parseKeptSecret(str) {
+    try {
+      return { keyPair: KeyPair.fromSecretString(str), old: false };
+    } catch (e) {
+      if (!(e instanceof FloppynetError) || e.code !== 'BadKey') throw e;
+      const prefix = Format.secretKeyPrefix;
+      const { decoded } = keyTextBytes(prefix, str);
+      if (!decoded || decoded.length !== 34
+        || !equal(decoded.subarray(32), sha256(text.encode(prefix), decoded.subarray(0, 32)).subarray(0, 2))) throw e;
+      return { keyPair: new KeyPair(decoded.slice(0, 32)), old: true };
+    }
+  }
+
+  toSecretString() { return keyText(Format.secretKeyPrefix, this.suite, this.#seed); }
   toString() { return publicKeyToString(this.publicKey); }
+  /** A bare signature, 64 bytes. */
   sign(message) { return ed25519.sign(message, this.#seed); }
+  /** The signature as records write it: length(u16) bytes. */
+  signEncoded(message) { const signature = this.sign(message); return concat(u16(signature.length), signature); }
   /** The X25519 secret that opens disks sealed to this key. */
   sealingSecret() { return ed25519.utils.toMontgomerySecret(this.#seed); }
 }
 
-const verifySignature = (publicKey, message, signature) => {
-  try {
-    return ed25519.verify(signature, message, publicKey, { zip215: false });
-  } catch {
-    return false;
-  }
-};
-
 // ---- sealing ------------------------------------------------------------------------
+
+/** Suite 1 sealing overhead: ephemeral public key(32) and tag(16). */
+const SEAL_OVERHEAD = 48;
 
 function sealKey(shared, ephemeralPublic, recipientX) {
   if (shared.every((b) => b === 0)) return null;
   return hkdf(nobleSha256, shared, concat(ephemeralPublic, recipientX), SEAL_INFO, 32);
 }
 
+/** Seals under the suite of the recipient's key. Throws Unsupported for a suite this reader does not implement. */
 function seal(recipient, aad, plaintext) {
+  if (keySuite(recipient) !== Format.suite1) throw notImplemented(keySuite(recipient));
   const ephemeralSecret = randomBytes(32);
   const ephemeralPublic = x25519.getPublicKey(ephemeralSecret);
-  const recipientX = ed25519.utils.toMontgomery(recipient);
+  const recipientX = ed25519.utils.toMontgomery(keyBytes(recipient));
   const key = sealKey(x25519.getSharedSecret(ephemeralSecret, recipientX), ephemeralPublic, recipientX);
   if (!key) fail('BadKey', "The recipient's key cannot be sealed to.");
   return concat(ephemeralPublic, chacha20poly1305(key, new Uint8Array(12), aad).encrypt(plaintext));
 }
 
-function unseal(keyPair, aad, sealed) {
-  if (sealed.length < 48) fail('Malformed', 'Sealed payload is too short.');
+function unseal(keyPair, recipient, aad, sealed) {
+  if (keySuite(recipient) !== Format.suite1) throw notImplemented(keySuite(recipient));
+  if (sealed.length < SEAL_OVERHEAD) fail('Malformed', 'Sealed payload is too short.');
   const ephemeralPublic = sealed.subarray(0, 32);
   const secret = keyPair.sealingSecret();
   let key;
@@ -239,9 +419,11 @@ function unseal(keyPair, aad, sealed) {
 
 let wasmWorks = null; // unknown until tried; a sandbox may refuse WebAssembly
 
-/** Argon2id over the 112 signed bytes of a hop. Uses WebAssembly where it can, plain JavaScript where it cannot. */
+/**
+ * Argon2id over a hop's bytes from its start through the nonce (everything the signature covers), at the given
+ * parameters. Uses WebAssembly where it can, plain JavaScript where it cannot.
+ */
 export async function stampHash(hopSigned, params = StampStandard) {
-  if (hopSigned.length !== Format.hopSignedSize) throw new Error('A stamp is computed over the 112 signed bytes of a hop.');
   if (wasmWorks !== false) {
     try {
       const out = await argon2idWasm({
@@ -275,9 +457,9 @@ export function leadingZeroBits(hash) {
 export const checkStamp = async (hopSigned, params = StampStandard) =>
   leadingZeroBits(await stampHash(hopSigned, params)) >= params.difficultyBits;
 
-/** Fills in the nonce of the 112 signed bytes so the stamp checks out. Calls onTry(count) after each attempt. */
+/** Fills in the 8-byte nonce that ends `hopSigned` so the stamp checks out. Calls onTry(count, ok) after each attempt. */
 export async function mineStamp(hopSigned, params = StampStandard, onTry = null) {
-  const nonce = hopSigned.subarray(Format.hopNonceOffset, Format.hopNonceOffset + 8);
+  const nonce = hopSigned.subarray(hopSigned.length - 8);
   nonce.set(randomBytes(8));
   for (let tries = 1; ; tries++) {
     const ok = await checkStamp(hopSigned, params);
@@ -290,6 +472,45 @@ export async function mineStamp(hopSigned, params = StampStandard, onTry = null)
       if (nonce[i] !== 0) break;
     }
   }
+}
+
+/** True if every parameter of `params` is at least the minimum's. */
+export const stampMeets = (params, minimum) =>
+  params.memoryKiB >= minimum.memoryKiB && params.iterations >= minimum.iterations && params.difficultyBits >= minimum.difficultyBits;
+
+/** True if memory and passes are at most the ceiling's. */
+export const stampWithin = (params, ceiling) => params.memoryKiB <= ceiling.memoryKiB && params.iterations <= ceiling.iterations;
+
+/**
+ * A hop's stamp as written: kind(1) length(u16) bytes. Kind 1 is memoryKiB(u32) passes(1) bits(1) nonce(8).
+ * Returns { kind, encoded, bytes, params, nonce }: params ({ memoryKiB, iterations, difficultyBits }) and nonce are
+ * null for a kind this reader does not implement.
+ */
+function parseStamp(kind, bytes, encoded) {
+  if (kind === 0 || kind === 255) fail('Malformed', `Stamp kind ${kind} is reserved.`);
+  const stamp = { kind, encoded: encoded.slice(), bytes: bytes.slice(), params: null, nonce: null };
+  if (kind !== Format.stampKind1) return stamp;
+  if (bytes.length !== Format.stampKind1Size) fail('Malformed', 'A kind 1 stamp is 14 bytes.');
+  const memoryKiB = view(bytes).getUint32(0, true);
+  if (memoryKiB < 8 || bytes[4] === 0) fail('Malformed', 'A kind 1 stamp needs at least 8 KiB and one pass.');
+  stamp.params = Object.freeze({ memoryKiB, iterations: bytes[4], difficultyBits: bytes[5] });
+  stamp.nonce = stamp.bytes.subarray(6, 14);
+  return stamp;
+}
+
+/** A kind 1 stamp's encoding with a zero nonce: kind(1) length(u16) memory(4) passes(1) bits(1) nonce(8). */
+function kind1Template(params) {
+  const { memoryKiB, iterations, difficultyBits } = params;
+  if (!Number.isInteger(memoryKiB) || memoryKiB < 8 || memoryKiB > 0xffffffff || !Number.isInteger(iterations) || iterations < 1
+    || iterations > 255 || !Number.isInteger(difficultyBits) || difficultyBits < 0 || difficultyBits > 255)
+    throw new RangeError('A kind 1 stamp needs at least 8 KiB, 1 to 255 passes and 0 to 255 bits.');
+  const encoded = new Uint8Array(3 + Format.stampKind1Size);
+  encoded[0] = Format.stampKind1;
+  encoded.set(u16(Format.stampKind1Size), 1);
+  view(encoded).setUint32(3, memoryKiB, true);
+  encoded[7] = iterations;
+  encoded[8] = difficultyBits;
+  return encoded;
 }
 
 // ---- hops -----------------------------------------------------------------------------
@@ -307,7 +528,7 @@ export class HopDetails {
     this.prev = this.bytes.subarray(32, 64);
     this.volumeHash = this.bytes.subarray(64, 96);
     this.labelHash = this.bytes.subarray(96, 128);
-    /** SHA-256(tag("floppynet/details/v2") || details): the value the hop carries as its commitment. */
+    /** SHA-256(tag("floppynet/details/v3") || details): the value the hop carries as its commitment. */
     this.commitment = sha256(DETAILS_TAG, this.bytes);
   }
 
@@ -318,48 +539,78 @@ export class HopDetails {
 }
 
 /**
- * One change of hands. 176 bytes: from(32) to(32) commitment(32) time(8) nonce(8) signature(64).
- * The signature is by `from` over the tag and the first 112 bytes; the stamp is an Argon2id hash of the same 112 bytes.
- * `details` are the HopDetails the hop commits to, where they are known: always for a hop in a disk's chain, and for
- * an envelope's hop once its payload has been opened. They are null for an envelope's hop read from the outside alone.
+ * One change of hands: from(key) to(key) commitment(32) time(8) stamp signature. Keys, stamp and signature say their
+ * own lengths (193 bytes for suite 1 keys and a kind 1 stamp).
+ * The signature is by `from`, under its suite, over the tag and every byte before it; a kind 1 stamp is an Argon2id
+ * hash of the same bytes. `details` are the HopDetails the hop commits to, where they are known: always for a hop in a
+ * disk's chain, and for an envelope's hop once its payload has been opened. They are null for an envelope's hop read
+ * from the outside alone.
  */
 export class Hop {
+  /** Reads a hop that fills `bytes` exactly. */
   constructor(bytes, details = null) {
-    if (bytes.length !== Format.hopSize) fail('Malformed', 'A hop record is 176 bytes.');
-    this.bytes = bytes.slice();
-    this.from = requirePublicKey(this.bytes.subarray(0, 32));
-    this.to = requirePublicKey(this.bytes.subarray(32, 64));
-    this.commitment = this.bytes.subarray(Format.hopCommitmentOffset, Format.hopCommitmentOffset + 32);
-    this.time = readTime(this.bytes, Format.hopTimeOffset);
-    this.nonce = this.bytes.subarray(Format.hopNonceOffset, Format.hopNonceOffset + 8);
-    this.signature = this.bytes.subarray(Format.hopSignedSize, Format.hopSize);
-    this.hash = sha256(this.bytes);
+    const reader = new RecordReader(bytes.slice());
+    Hop.#fill(this, reader);
+    if (reader.at !== bytes.length) fail('Malformed', 'A hop has extra bytes after its signature.');
     this.details = details;
   }
 
+  static #fill(hop, reader) {
+    const start = reader.at;
+    hop.from = reader.key("The sender's key");
+    hop.to = reader.key("The recipient's key");
+    hop.commitment = reader.read(32).slice();
+    hop.time = readTime(reader.read(8), 0);
+    hop.stamp = reader.stamp();
+    hop.signedLength = reader.at - start;
+    hop.signature = reader.signature(hop.from).slice();
+    hop.bytes = reader.bytes.slice(start, reader.at);
+    hop.hash = sha256(hop.bytes);
+  }
+
+  /** Reads one hop from a record reader, leaving the reader after it. */
+  static read(reader) {
+    const hop = Object.create(Hop.prototype);
+    Hop.#fill(hop, reader);
+    hop.details = null;
+    return hop;
+  }
+
+  /** Every byte before the signature: what is signed and what is stamped. */
+  get signedBytes() { return this.bytes.subarray(0, this.signedLength); }
+  /** The nonce of a kind 1 stamp; null for a kind this reader does not implement. */
+  get nonce() { return this.stamp.nonce; }
+
   /** The same hop with its details attached. Whether they match the commitment is checked by verification, not here. */
   withDetails(details) {
-    const hop = new Hop(this.bytes, details);
-    if (this.tries !== undefined) hop.tries = this.tries;
+    const hop = Object.assign(Object.create(Hop.prototype), this);
+    hop.details = details;
     return hop;
   }
 
   /** True if the hop's details are known and hash to its commitment. */
   get matchesDetails() { return this.details !== null && equal(this.details.commitment, this.commitment); }
 
-  verifySignature() { return verifySignature(this.from, concat(HOP_TAG, this.bytes.subarray(0, Format.hopSignedSize)), this.signature); }
-  verifyStamp(params = StampStandard) { return checkStamp(this.bytes.subarray(0, Format.hopSignedSize), params); }
+  /** Throws Unsupported if the sender's suite is one this reader does not implement. */
+  verifySignature() { return verifyWith(this.from, concat(HOP_TAG, this.signedBytes), this.signature); }
 
-  /** Builds the hop for the given details, stamps it and signs it. The stamp is the slow part. */
+  /**
+   * True if the stamp is valid at the parameters it states. Throws Unsupported for a stamp kind this reader does not
+   * implement. Whether those parameters are enough is the caller's question.
+   */
+  verifyStamp() {
+    if (this.stamp.kind !== Format.stampKind1)
+      throw new FloppynetError('Unsupported', `This disk carries a stamp of kind ${this.stamp.kind}, which this version of Floppynet doesn't know. A newer version may.`);
+    return checkStamp(this.signedBytes, this.stamp.params);
+  }
+
+  /** Builds the hop for the given details with a kind 1 stamp at `params`, stamps it and signs it. The stamp is the slow part. */
   static async create(keyPair, to, details, time, params = StampStandard, onTry = null) {
-    const bytes = new Uint8Array(Format.hopSize);
-    bytes.set(keyPair.publicKey, 0);
-    bytes.set(to, 32);
-    bytes.set(details.commitment, Format.hopCommitmentOffset);
-    writeTime(bytes, Format.hopTimeOffset, time);
-    const tries = await mineStamp(bytes.subarray(0, Format.hopSignedSize), params, onTry);
-    bytes.set(keyPair.sign(concat(HOP_TAG, bytes.subarray(0, Format.hopSignedSize))), Format.hopSignedSize);
-    const hop = new Hop(bytes, details);
+    const timeBytes = new Uint8Array(8);
+    writeTime(timeBytes, 0, time);
+    const signed = concat(keyPair.publicKey, to, details.commitment, timeBytes, kind1Template(params));
+    const tries = await mineStamp(signed, params, onTry);
+    const hop = new Hop(concat(signed, keyPair.signEncoded(concat(HOP_TAG, signed))), details);
     hop.tries = tries;
     return hop;
   }
@@ -640,7 +891,6 @@ function isWellFormed(str) {
   return true;
 }
 
-const grouped = (n) => n.toLocaleString('en-US');
 
 /**
  * What is on the floppy: one README and the files attached to it, like an email. The README is RTF.
@@ -779,34 +1029,87 @@ export class Volume {
 /** The hash of a disk with no README and no attachments: six zero bytes. */
 export const EMPTY_VOLUME_HASH = sha256(new Uint8Array(6));
 
+// ---- genesis --------------------------------------------------------------------------
+
+/**
+ * The record that brings a disk into existence: maker(key) random(16) time(8) signature, 125 bytes for a suite 1
+ * maker. The disk's ID is the SHA-256 of the whole record.
+ */
+class Genesis {
+  static read(reader) {
+    const start = reader.at;
+    const maker = reader.key("The maker's key");
+    reader.read(16);
+    const time = readTime(reader.read(8), 0);
+    const signedLength = reader.at - start;
+    const signature = reader.signature(maker).slice();
+    const bytes = reader.bytes.slice(start, reader.at);
+    return { bytes, maker, time, signedLength, signature };
+  }
+
+  /** Reads a genesis record that fills `bytes` exactly. */
+  static parse(bytes) {
+    const reader = new RecordReader(bytes);
+    const genesis = Genesis.read(reader);
+    if (reader.at !== bytes.length) fail('Malformed', 'The genesis record has extra bytes after its signature.');
+    return genesis;
+  }
+
+  static create(keyPair, now) {
+    const signed = concat(keyPair.publicKey, randomBytes(16), new Uint8Array(8));
+    writeTime(signed, signed.length - 8, now);
+    return concat(signed, keyPair.signEncoded(concat(GENESIS_TAG, signed)));
+  }
+}
+
 // ---- label ----------------------------------------------------------------------------
 
 export function blankLabelPixels() {
   return new Uint8Array(Format.labelPixelBytes).fill(0xff);
 }
 
-function labelMessage(diskId, setAt, pixels) {
-  return concat(LABEL_TAG, diskId, setAt, sha256(pixels));
+/** tag("floppynet/label/v3") || diskId || setter's whole key encoding || setAt || SHA-256(pixels) */
+function labelMessage(diskId, setter, setAt, pixels) {
+  return concat(LABEL_TAG, diskId, setter, setAt, sha256(pixels));
 }
 
 function makeLabel(keyPair, diskId, setAt, pixels) {
   if (!(pixels instanceof Uint8Array) || pixels.length !== Format.labelPixelBytes)
     fail('BadLabel', `A label is ${Format.labelWidth}x${Format.labelHeight} pixels of 24-bit RGB.`);
-  return concat(pixels, keyPair.publicKey, setAt, keyPair.sign(labelMessage(diskId, setAt, pixels)));
+  return concat(pixels, keyPair.publicKey, setAt, keyPair.signEncoded(labelMessage(diskId, keyPair.publicKey, setAt, pixels)));
 }
 
+/**
+ * The outside of the floppy: pixels(307,200) setter(key) setAt(32) signature; 307,333 bytes for a suite 1 setter.
+ * setAt is the chain tip the setter was holding the disk under.
+ */
 class Label {
+  /** Reads a label record that fills `record` exactly. */
   constructor(record) {
-    if (record.length !== Format.labelRecordSize) fail('Malformed', 'A label record is the wrong size.');
-    this.record = record.slice();
-    const p = Format.labelPixelBytes;
-    this.pixels = this.record.subarray(0, p);
-    this.setter = requirePublicKey(this.record.subarray(p, p + 32));
-    this.setAt = this.record.subarray(p + 32, p + 64);
-    this.signature = this.record.subarray(p + 64, p + 128);
-    this.hash = sha256(this.record);
+    const reader = new RecordReader(record.slice());
+    Label.#fill(this, reader);
+    if (reader.at !== record.length) fail('Malformed', 'The label record has extra bytes after its signature.');
   }
-  verifySignature(diskId) { return verifySignature(this.setter, labelMessage(diskId, this.setAt, this.pixels), this.signature); }
+
+  static #fill(label, reader) {
+    const start = reader.at;
+    reader.read(Format.labelPixelBytes);
+    label.setter = reader.key("The label's setter");
+    label.setAt = reader.read(32).slice();
+    label.signature = reader.signature(label.setter).slice();
+    label.record = reader.bytes.slice(start, reader.at);
+    label.pixels = label.record.subarray(0, Format.labelPixelBytes);
+    label.hash = sha256(label.record);
+  }
+
+  static read(reader) {
+    const label = Object.create(Label.prototype);
+    Label.#fill(label, reader);
+    return label;
+  }
+
+  /** Throws Unsupported if the setter's suite is one this reader does not implement. */
+  verifySignature(diskId) { return verifyWith(this.setter, labelMessage(diskId, this.setter, this.setAt, this.pixels), this.signature); }
 }
 
 /** 320x320 RGB to RGBA, for a canvas ImageData. */
@@ -840,7 +1143,7 @@ function inflate(deflated, cap) {
   const inflater = new Inflate();
   inflater.ondata = (chunk) => {
     total += chunk.length;
-    if (total > cap) fail('Malformed', 'The disk unpacks to more than a disk can hold.');
+    if (total > cap) fail('Malformed', 'The disk unpacks to more than this reader accepts.');
     chunks.push(chunk);
   };
   try {
@@ -852,9 +1155,16 @@ function inflate(deflated, cap) {
   return concat(...chunks);
 }
 
+// The most a state can hold within this reader's ceilings, so inflation can be bounded before the state is parsed:
+// every key, signature and stamp at most maxFieldBytes, hops (with their details) at most maxChainBytes in all.
 const maxVolumeBytes = 4 + 2 + Format.maxEntries * (1 + Format.maxNameBytes + 12) + Format.contentCapBytes;
-const maxStateBytes = (maxHops) =>
-  Format.genesisSize + 4 + maxHops * Format.storedHopSize + Format.hopDetailsSize + Format.labelRecordSize + maxVolumeBytes;
+const maxKeyBytes = 3 + Format.maxFieldBytes;
+const maxSignatureBytes = 2 + Format.maxFieldBytes;
+const maxGenesisBytes = maxKeyBytes + 16 + 8 + maxSignatureBytes;
+const maxStoredHopBytes = 2 * maxKeyBytes + 32 + 8 + 3 + Format.maxFieldBytes + maxSignatureBytes + Format.hopDetailsSize;
+const maxLabelBytes = Format.labelPixelBytes + maxKeyBytes + 32 + maxSignatureBytes;
+const maxStateBytes = (maxHops) => maxGenesisBytes + 4 + Math.min(Format.maxChainBytes, maxHops * maxStoredHopBytes)
+  + Format.hopDetailsSize + maxLabelBytes + maxVolumeBytes;
 
 export class Envelope {
   /** Reads the outside of any file. Needs no key and decrypts nothing. */
@@ -868,12 +1178,13 @@ export class Envelope {
     const inTransit = (flags & 1) !== 0, isSealed = (flags & 2) !== 0;
     if (isSealed && !inTransit) fail('Malformed', 'A disk can only be sealed while in transit.');
     const payloadLength = view(file).getUint32(12, true);
-    const bodyStart = Format.headerSize + (inTransit ? Format.hopSize : 0);
-    if (file.length < bodyStart || file.length - bodyStart < payloadLength) fail('Malformed', 'The file is cut short.');
+    const hop = inTransit ? Hop.read(new RecordReader(file, Format.headerSize)) : null;
+    const bodyStart = Format.headerSize + (hop ? hop.bytes.length : 0);
+    if (file.length - bodyStart < payloadLength) fail('Malformed', 'The file is cut short.');
     if (file.length - bodyStart > payloadLength) fail('Malformed', 'The file has extra data at the end.');
     const envelope = new Envelope();
     envelope.header = file.slice(0, Format.headerSize);
-    envelope.hop = inTransit ? new Hop(file.subarray(Format.headerSize, bodyStart)) : null;
+    envelope.hop = hop;
     envelope.inTransit = inTransit;
     envelope.isSealed = isSealed;
     envelope.payload = file.slice(bodyStart);
@@ -881,10 +1192,15 @@ export class Envelope {
     return envelope;
   }
 
-  /** What a carrier can check without opening anything. */
-  async checkOutside(params = StampStandard) {
+  /**
+   * What a carrier can check without opening anything: the signature, and whether the stamp is of a kind this reader
+   * knows, meets `minimum` (the recommended stamp by default), is within this reader's ceiling, and is valid.
+   */
+  async checkOutside(minimum = StampStandard) {
     if (!this.hop) fail('WrongState', 'This disk is not in transit.');
-    return { signatureValid: this.hop.verifySignature(), stampValid: await this.hop.verifyStamp(params) };
+    const stated = this.hop.stamp.params;
+    const stampValid = stated !== null && stampMeets(stated, minimum) && stampWithin(stated, StampCeiling) && (await this.hop.verifyStamp());
+    return { signatureValid: this.hop.verifySignature(), stampValid };
   }
 
   /**
@@ -896,7 +1212,7 @@ export class Envelope {
     let deflated = this.payload;
     if (this.isSealed) {
       if (!keyPair) fail('CannotOpen', 'This disk is sealed. Only its recipient can open it.');
-      deflated = unseal(keyPair, concat(this.header, this.hop.bytes), this.payload);
+      deflated = unseal(keyPair, this.hop.to, concat(this.header, this.hop.bytes), this.payload);
     }
     return readState(inflate(deflated, maxStateBytes(maxHops)), maxHops, this.inTransit);
   }
@@ -907,12 +1223,13 @@ export class Envelope {
    */
   static build(hop, state, isSealed) {
     if (isSealed && !hop) fail('WrongState', 'A disk can only be sealed while in transit.');
+    if (isSealed && keySuite(hop.to) !== Format.suite1) throw notImplemented(keySuite(hop.to));
     const deflated = deflate(state);
     const header = new Uint8Array(Format.headerSize);
     header.set(Format.magic, 0);
     header[8] = Format.version;
     header[9] = (hop ? 1 : 0) | (isSealed ? 2 : 0);
-    view(header).setUint32(12, deflated.length + (isSealed ? 48 : 0), true);
+    view(header).setUint32(12, deflated.length + (isSealed ? SEAL_OVERHEAD : 0), true);
     const payload = isSealed ? seal(hop.to, concat(header, hop.bytes), deflated) : deflated;
     return hop ? concat(header, hop.bytes, payload) : concat(header, payload);
   }
@@ -920,23 +1237,46 @@ export class Envelope {
 
 // ---- disk -----------------------------------------------------------------------------
 
-const defaults = (options) => ({ stamp: StampStandard, stamps: 'all', maxHops: 100_000, ...options });
+/**
+ * options: stamp, the least an envelope's stamp must cost to be accepted (stamps further back are checked at what
+ * they state); stampCeiling, the most a stamp may cost to check (an envelope's stamp above it is refused, one further
+ * back is not checked); stamps, 'all' | 'latest' | 'none'; maxHops, this reader's ceiling on the chain.
+ */
+const defaults = (options) => ({ stamp: StampStandard, stampCeiling: StampCeiling, stamps: 'all', maxHops: 100_000, ...options });
+
+/** The envelope's signature, then its stamp: a kind this reader knows, costing at least the minimum and no more than the ceiling, and valid. */
+async function checkEnvelope(hop, o) {
+  if (!hop.verifySignature()) fail('BadSignature', "The sender's signature on the envelope is not valid.");
+  if (o.stamps === 'none') return;
+  const stated = hop.stamp.params;
+  if (stated === null) await hop.verifyStamp(); // throws Unsupported
+  if (!stampMeets(stated, o.stamp)) fail('BadStamp', "The envelope's stamp costs less than this reader accepts.");
+  if (!stampWithin(stated, o.stampCeiling)) fail('BadStamp', "The envelope's stamp would cost more to check than this reader allows.");
+  if (!(await hop.verifyStamp())) fail('BadStamp', 'The envelope is not stamped.');
+}
 
 /**
  * A disk at rest. "Having" it means being the key at the end of its chain: anyone with the bytes can read them,
  * only the holder can sign the next hop.
  */
 export class Disk {
+  /** `genesis` is the genesis record's bytes, or a record already read. */
   constructor(genesis, chain, label, volume) {
-    this.genesis = genesis;
-    this.id = sha256(genesis);
-    this.maker = requirePublicKey(genesis.subarray(0, 32));
-    this.madeAt = readTime(genesis, 48);
+    const g = genesis instanceof Uint8Array ? Genesis.parse(genesis) : genesis;
+    this.genesis = g.bytes;
+    this.id = sha256(g.bytes);
+    this.maker = g.maker;
+    this.madeAt = g.time;
+    this.#genesisSigned = g.bytes.subarray(0, g.signedLength);
+    this.#genesisSignature = g.signature;
     /** @type {Hop[]} */
     this.chain = chain;
     this.label = label;
     this.volume = volume;
   }
+
+  #genesisSigned;
+  #genesisSignature;
 
   get idHex() { return toHex(this.id); }
   get holder() { return this.chain.length ? this.chain[this.chain.length - 1].to : this.maker; }
@@ -944,11 +1284,7 @@ export class Disk {
 
   /** Makes a new, empty disk. Minting is free. */
   static mint(keyPair, labelPixels = null, now = nowSeconds()) {
-    const genesis = new Uint8Array(Format.genesisSize);
-    genesis.set(keyPair.publicKey, 0);
-    genesis.set(randomBytes(16), 32);
-    writeTime(genesis, 48, now);
-    genesis.set(keyPair.sign(concat(GENESIS_TAG, genesis.subarray(0, 56))), 56);
+    const genesis = Genesis.create(keyPair, now);
     const id = sha256(genesis);
     const label = new Label(makeLabel(keyPair, id, id, labelPixels ?? blankLabelPixels()));
     return new Disk(genesis, [], label, new Volume());
@@ -968,14 +1304,17 @@ export class Disk {
   /**
    * Signs the disk over and returns the file to send. Computes the stamp, so it takes a few seconds.
    * The disk object is unchanged: an honest client removes it from the caddy once the file is written.
-   * options: { sealed = true, stamp = StampStandard, now, onTry(count) }
+   * `to` is a key encoding, as parsePublicKey returns.
+   * options: { sealed = true, stamp = StampStandard, now, onTry(count) }; the stamp's parameters are written into the hop.
    */
   async send(keyPair, to, options = {}) {
     this.#requireHolder(keyPair);
-    requirePublicKey(to, 'BadKey');
+    to = checkKey(to);
+    const sealed = options.sealed ?? true;
+    if (sealed && !isSupportedSuite(keySuite(to))) throw notImplemented(keySuite(to));
     const details = HopDetails.create(this.tip, this.volume.hash(), this.label.hash);
     const hop = await Hop.create(keyPair, to, details, options.now ?? nowSeconds(), options.stamp ?? StampStandard, options.onTry ?? null);
-    const file = Envelope.build(hop, this.serializeState(details), options.sealed ?? true);
+    const file = Envelope.build(hop, this.serializeState(details), sealed);
     return { file, hop, tries: hop.tries };
   }
 
@@ -985,8 +1324,8 @@ export class Disk {
     const envelope = Envelope.parse(file);
     const hop = envelope.hop ?? fail('WrongState', 'This disk is not in transit, so there is nothing to receive.');
     if (!equal(hop.to, keyPair.publicKey)) fail('NotRecipient', 'This disk is addressed to a different key.');
-    if (!hop.verifySignature()) fail('BadSignature', "The sender's signature on the envelope is not valid.");
-    if (o.stamps !== 'none' && !(await hop.verifyStamp(o.stamp))) fail('BadStamp', 'The envelope is not stamped.');
+    // Cheapest checks first, so junk is rejected before anything is decrypted.
+    await checkEnvelope(hop, o);
     const { disk, details } = envelope.openCarried(keyPair, o.maxHops);
     await disk.#accept(hop.withDetails(details), o);
     return disk;
@@ -1001,8 +1340,7 @@ export class Disk {
     const envelope = Envelope.parse(file);
     const hop = envelope.hop ?? fail('WrongState', 'This disk is not in transit.');
     if (envelope.isSealed) fail('CannotOpen', 'This disk is sealed. Only its recipient can open it.');
-    if (!hop.verifySignature()) fail('BadSignature', "The sender's signature on the envelope is not valid.");
-    if (o.stamps !== 'none' && !(await hop.verifyStamp(o.stamp))) fail('BadStamp', 'The envelope is not stamped.');
+    await checkEnvelope(hop, o);
     const { disk: carried, details } = envelope.openCarried(null, o.maxHops);
     const full = hop.withDetails(details);
     // Everything is verified on a copy, so `carried` stays as the sender held it.
@@ -1011,6 +1349,7 @@ export class Disk {
   }
 
   async #accept(hop, o) {
+    // The envelope's stamp was already checked. History stamps are checked only under 'all'.
     await this.verify({ ...o, stamps: o.stamps === 'all' ? 'all' : 'none' });
     if (!hop.matchesDetails) fail('Tampered', "The envelope's details are not what the sender signed.");
     const details = hop.details;
@@ -1023,10 +1362,15 @@ export class Disk {
     this.chain.push(hop);
   }
 
-  /** options: { stamp = StampStandard, stamps: 'all' | 'latest' | 'none' } */
+  /**
+   * Checks everything that can be checked about a disk at rest, in the spec's order. A signature by a key of a suite
+   * this reader does not implement, or a stamp of a kind it does not implement, throws Unsupported where it would be
+   * verified. options: { stampCeiling = StampCeiling, stamps: 'all' | 'latest' | 'none' }. Stamps are checked at the
+   * parameters they state; one above the ceiling is skipped.
+   */
   async verify(options = {}) {
     const o = defaults(options);
-    if (!verifySignature(this.maker, concat(GENESIS_TAG, this.genesis.subarray(0, 56)), this.genesis.subarray(56, 120)))
+    if (!verifyWith(this.maker, concat(GENESIS_TAG, this.#genesisSigned), this.#genesisSignature))
       fail('BadSignature', "The maker's signature on the disk is not valid.");
     let holder = this.maker, prev = this.id;
     let labelPosition = equal(this.label.setAt, this.id) ? -1 : null;
@@ -1036,8 +1380,9 @@ export class Disk {
       if (!equal(hop.details.prev, prev)) fail('BrokenChain', `Hop ${i + 1} does not follow from the one before it.`);
       if (!equal(hop.from, holder)) fail('BrokenChain', `Hop ${i + 1} is signed by a key that was not holding the disk.`);
       if (!hop.verifySignature()) fail('BadSignature', `The signature on hop ${i + 1} is not valid.`);
-      const check = o.stamps === 'all' || (o.stamps === 'latest' && i === this.chain.length - 1);
-      if (check && !(await hop.verifyStamp(o.stamp))) fail('BadStamp', `Hop ${i + 1} is not stamped.`);
+      const check = (o.stamps === 'all' || (o.stamps === 'latest' && i === this.chain.length - 1))
+        && (hop.stamp.params === null || stampWithin(hop.stamp.params, o.stampCeiling));
+      if (check && !(await hop.verifyStamp())) fail('BadStamp', `Hop ${i + 1} is not stamped.`);
       holder = hop.to;
       prev = hop.hash;
       if (labelPosition === null && equal(this.label.setAt, prev)) labelPosition = i;
@@ -1075,9 +1420,9 @@ export class Disk {
   }
 
   /**
-   * The state as a file carries it: genesis(120) hopCount(u32) hops(304 each: hop(176) details(128)), then, in
-   * transit only, the envelope's hop's details(128), then label(307,328) and volume. `transitDetails` are those
-   * details; null for a disk at rest.
+   * The state as a file carries it: genesis, hopCount(u32), each hop followed by its details(128), then, in transit
+   * only, the envelope's hop's details(128), then the label and the volume. `transitDetails` are those details; null
+   * for a disk at rest.
    */
   serializeState(transitDetails = null) {
     const count = new Uint8Array(4);
@@ -1094,31 +1439,25 @@ export class Disk {
 }
 
 /**
- * Reads one state. Returns { disk, details }: a state in transit has the envelope's hop's details after the hops,
- * returned beside the disk; at rest details is null.
+ * Reads one state front to back, every record saying its own length, within this reader's ceilings. Returns
+ * { disk, details }: a state in transit has the envelope's hop's details after the hops, returned beside the disk;
+ * at rest details is null.
  */
 function readState(state, maxHops, inTransit) {
-  const short = () => fail('Malformed', 'The file ends before the disk does.');
-  if (state.length < Format.genesisSize + 4) short();
-  const genesis = state.slice(0, Format.genesisSize);
-  const hopCount = view(state).getUint32(Format.genesisSize, true);
-  if (hopCount > maxHops) fail('Malformed', `The disk claims ${hopCount.toLocaleString('en-US')} hops, more than this reader accepts.`);
-  let at = Format.genesisSize + 4;
-  const detailsBytes = inTransit ? Format.hopDetailsSize : 0;
-  if (at + hopCount * Format.storedHopSize + detailsBytes + Format.labelRecordSize > state.length) short();
+  const reader = new RecordReader(state);
+  const genesis = Genesis.read(reader);
+  const hopCount = view(reader.read(4)).getUint32(0, true);
+  if (hopCount > maxHops) fail('Malformed', `The disk claims ${grouped(hopCount)} hops, more than this reader accepts.`);
   const chain = [];
-  for (let i = 0; i < hopCount; i++, at += Format.storedHopSize) {
-    const details = new HopDetails(state.subarray(at + Format.hopSize, at + Format.storedHopSize));
-    chain.push(new Hop(state.subarray(at, at + Format.hopSize), details));
+  const chainStart = reader.at;
+  for (let i = 0; i < hopCount; i++) {
+    const hop = Hop.read(reader);
+    chain.push(hop.withDetails(new HopDetails(reader.read(Format.hopDetailsSize))));
+    if (reader.at - chainStart > Format.maxChainBytes) fail('Malformed', "The disk's history is larger than this reader accepts.");
   }
-  let transitDetails = null;
-  if (inTransit) {
-    transitDetails = new HopDetails(state.subarray(at, at + Format.hopDetailsSize));
-    at += Format.hopDetailsSize;
-  }
-  const label = new Label(state.subarray(at, at + Format.labelRecordSize));
-  at += Format.labelRecordSize;
-  const { volume, end } = Volume.read(state, at);
+  const transitDetails = inTransit ? new HopDetails(reader.read(Format.hopDetailsSize)) : null;
+  const label = Label.read(reader);
+  const { volume, end } = Volume.read(state, reader.at);
   if (end !== state.length) fail('Malformed', "There is extra data after the disk's contents.");
   return { disk: new Disk(genesis, chain, label, volume), details: transitDetails };
 }
@@ -1139,12 +1478,12 @@ export async function loadAtRest(file, options = {}) {
 
 /**
  * True if the two hops with their details, on their own, prove a double hand-off: each hop matches its details, the
- * details have the same prev, the same key signed both, both signatures are valid, and the 176 bytes of the hops
- * differ. A hop whose details are not known proves nothing.
+ * details have the same prev, the same key signed both, both signatures are valid, and the bytes of the hops differ.
+ * A hop whose details are not known, or whose signature this reader cannot check, proves nothing.
  */
 export function isForkPair(x, y) {
   return !equal(x.bytes, y.bytes) && x.matchesDetails && y.matchesDetails && equal(x.details.prev, y.details.prev)
-    && equal(x.from, y.from) && x.verifySignature() && y.verifySignature();
+    && equal(x.from, y.from) && isSupportedSuite(keySuite(x.from)) && x.verifySignature() && y.verifySignature();
 }
 
 /** Compares two histories of the same disk. Null if one is just an older copy of the other. */
@@ -1156,6 +1495,7 @@ export function findFork(chainA, chainB) {
   }
   return null;
 }
+
 
 // ---- wrappers ---------------------------------------------------------------------------
 // A disk file is binary. Two wrappers get it through channels that only take text or common file types.

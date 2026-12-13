@@ -31,6 +31,9 @@ struct ByteReader {
     var remaining: Int { end - position }
     var atEnd: Bool { position == end }
 
+    /// The bytes from `start` up to the current position: a record as it was read.
+    func bytes(from start: Int) -> [UInt8] { Array(bytes[start..<position]) }
+
     mutating func take(_ count: Int) throws -> [UInt8] {
         guard count >= 0, count <= remaining else {
             throw FloppynetError(.malformed, "The file ends before the disk does.")

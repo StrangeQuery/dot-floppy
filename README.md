@@ -1,11 +1,13 @@
 # .floppy
 
-The .floppy format, version 2. A .floppy file is a virtual 3.5-inch floppy disk: an object that
+The .floppy format, version 3. A .floppy file is a virtual 3.5-inch floppy disk: an object that
 holds one README and up to 224 attached files in 1,474,560 bytes, carries a 320x320 picture as its
 label, and records in a signed chain every key that has held it. A disk is handed from one holder to
 the next by a signed record that costs a small proof of work, and it is sealed to its recipient by
-default. The format needs no server, no registry and no account: identity is an Ed25519 key that
-each user generates, and everything that makes a disk that particular disk travels inside the file.
+default. The format needs no server, no registry and no account: identity is a key that each user
+generates, and everything that makes a disk that particular disk travels inside the file. Keys,
+signatures and sealing belong to numbered suites, so the cryptography can change over the life of a
+disk; suite 1 is Ed25519, X25519, HKDF-SHA256 and ChaCha20-Poly1305.
 
 This repository holds the specification, test vectors, four independent implementations that read
 each other's disks in both directions, and `floppy`, a command-line tool over the C# library.
@@ -46,17 +48,17 @@ cost; a few minutes is normal.
 ```
 cd csharp                                                    # needs the .NET 11 SDK
 dotnet build -c Release
-dotnet run --project tests/Floppynet.Tests -c Release        # 63 checks
+dotnet run --project tests/Floppynet.Tests -c Release        # 67 checks
 tests/e2e.sh                                                 # 52 checks
 cd ..
 
 pip install pynacl argon2-cffi cryptography
-python3 python/check.py                                      # 54 checks
+python3 python/check.py                                      # 93 checks
 
-cd js && npm ci && npm test                                  # 56 checks
+cd js && npm ci && npm test                                  # 65 checks
 cd ..
 
-cd swift && swift test                                       # 57 tests, macOS 15 or later
+cd swift && swift test                                       # 69 tests, macOS 15 or later
 ```
 
 Build .NET from inside `csharp/`, not the repository root. The Swift tests are run with Xcode's

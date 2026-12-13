@@ -8,13 +8,18 @@ public enum StampCheck: Sendable {
 }
 
 public struct VerifyOptions: Sendable {
+    /// The least an envelope's stamp must cost to be accepted. Stamps further back are checked at what they state.
     public var stamp: StampParams = .standard
+    /// The most a stamp may cost to check. An envelope's stamp above it is refused; one further back is not checked.
+    public var stampCeiling: StampParams = .ceiling
     public var stamps: StampCheck = .all
     /// An implementation limit, not a format limit: chains longer than this are refused.
     public var maxHops = 100_000
 
-    public init(stamp: StampParams = .standard, stamps: StampCheck = .all, maxHops: Int = 100_000) {
+    public init(stamp: StampParams = .standard, stampCeiling: StampParams = .ceiling, stamps: StampCheck = .all,
+                maxHops: Int = 100_000) {
         self.stamp = stamp
+        self.stampCeiling = stampCeiling
         self.stamps = stamps
         self.maxHops = maxHops
     }
@@ -27,6 +32,7 @@ public struct VerifyOptions: Sendable {
 public struct SendOptions: Sendable {
     /// Sealed to the recipient by default. Sending open is a deliberate act.
     public var sealed = true
+    /// The stamp's parameters, written into the hop.
     public var stamp: StampParams = .standard
     public var now: Int64?
     public var control: StampControl = .none
@@ -119,10 +125,7 @@ public struct Disk: Sendable {
         }
         guard hop.to == me.publicKey else { throw FloppynetError(.notRecipient, "This disk is addressed to a different key.") }
         // Cheapest checks first, so junk is rejected before anything is decrypted.
-        guard hop.verifySignature() else { throw FloppynetError(.badSignature, "The sender's signature on the envelope is not valid.") }
-        if options.stamps != .none && !hop.verifyStamp(options.stamp) {
-            throw FloppynetError(.badStamp, "The envelope is not stamped.")
-        }
+        try checkEnvelope(hop, options: options)
         let (carried, details) = try envelope.openCarried(me, maxHops: options.maxHops)
         var disk = carried
         try disk.accept(hop.with(details!), options: options)
@@ -135,15 +138,32 @@ public struct Disk: Sendable {
         let envelope = try Envelope.parse(file)
         guard let hop = envelope.hop else { throw FloppynetError(.wrongState, "This disk is not in transit.") }
         guard !envelope.sealed else { throw FloppynetError(.cannotOpen, "This disk is sealed. Only its recipient can open it.") }
-        guard hop.verifySignature() else { throw FloppynetError(.badSignature, "The sender's signature on the envelope is not valid.") }
-        if options.stamps != .none && !hop.verifyStamp(options.stamp) {
-            throw FloppynetError(.badStamp, "The envelope is not stamped.")
-        }
+        try checkEnvelope(hop, options: options)
         let (carried, details) = try envelope.openCarried(nil, maxHops: options.maxHops)
         let full = hop.with(details!)
         var check = carried
         try check.accept(full, options: options)
         return (carried, full)
+    }
+
+    /// The envelope's signature, then its stamp: a kind this reader knows, costing at least the minimum and no more
+    /// than the ceiling, and valid.
+    private static func checkEnvelope(_ hop: Hop, options: VerifyOptions) throws {
+        guard try hop.verifySignature() else {
+            throw FloppynetError(.badSignature, "The sender's signature on the envelope is not valid.")
+        }
+        guard options.stamps != .none else { return }
+        guard let stated = hop.stamp.params else {
+            _ = try hop.verifyStamp() // throws .unsupported
+            return
+        }
+        guard stated.meets(options.stamp) else {
+            throw FloppynetError(.badStamp, "The envelope's stamp costs less than this reader accepts.")
+        }
+        guard stated.within(options.stampCeiling) else {
+            throw FloppynetError(.badStamp, "The envelope's stamp would cost more to check than this reader allows.")
+        }
+        guard try hop.verifyStamp() else { throw FloppynetError(.badStamp, "The envelope is not stamped.") }
     }
 
     private mutating func accept(_ hop: Hop, options: VerifyOptions) throws {
@@ -168,9 +188,11 @@ public struct Disk: Sendable {
     // ---- checking
 
     /// Checks the genesis signature, every hop's details, link, signer and signature, stamps as asked, and that the label
-    /// belongs to a holder and has not changed since they set it. Contents at rest are not signed.
+    /// belongs to a holder and has not changed since they set it. Contents at rest are not signed. A signature by a key
+    /// of a suite this reader does not implement, or a stamp of a kind it does not, throws `.unsupported` where it
+    /// would be checked.
     public func verify(_ options: VerifyOptions = .standard) throws {
-        guard genesis.verifySignature() else { throw FloppynetError(.badSignature, "The maker's signature on the disk is not valid.") }
+        guard try genesis.verifySignature() else { throw FloppynetError(.badSignature, "The maker's signature on the disk is not valid.") }
         guard chain.count <= options.maxHops else { throw FloppynetError(.malformed, "The chain is longer than this reader accepts.") }
 
         var holder = genesis.maker
@@ -182,16 +204,18 @@ public struct Disk: Sendable {
             }
             guard details.prev.elementsEqual(prev) else { throw FloppynetError(.brokenChain, "Hop \(i + 1) does not follow from the one before it.") }
             guard hop.from == holder else { throw FloppynetError(.brokenChain, "Hop \(i + 1) is signed by a key that was not holding the disk.") }
-            guard hop.verifySignature() else { throw FloppynetError(.badSignature, "The signature on hop \(i + 1) is not valid.") }
-            let checkStamp = options.stamps == .all || (options.stamps == .latest && i == chain.count - 1)
-            if checkStamp && !hop.verifyStamp(options.stamp) { throw FloppynetError(.badStamp, "Hop \(i + 1) is not stamped.") }
+            guard try hop.verifySignature() else { throw FloppynetError(.badSignature, "The signature on hop \(i + 1) is not valid.") }
+            // Stamps in the chain are checked at the parameters they state, and skipped above the ceiling.
+            let checkStamp = (options.stamps == .all || (options.stamps == .latest && i == chain.count - 1))
+                && hop.stamp.params.map { $0.within(options.stampCeiling) } ?? true
+            if checkStamp, !(try hop.verifyStamp()) { throw FloppynetError(.badStamp, "Hop \(i + 1) is not stamped.") }
             holder = hop.to
             prev = hop.hash
             if labelPosition == nil && label.setAt == prev { labelPosition = i }
         }
 
         guard let position = labelPosition else { throw FloppynetError(.badLabel, "The label was not set at any point in this disk's history.") }
-        guard label.verifySignature(diskId: id) else { throw FloppynetError(.badSignature, "The signature on the label is not valid.") }
+        guard try label.verifySignature(diskId: id) else { throw FloppynetError(.badSignature, "The signature on the label is not valid.") }
         let expectedSetter = position < 0 ? genesis.maker : chain[position].to
         guard label.setter == expectedSetter else {
             throw FloppynetError(.badLabel, "The label is signed by a key that was not holding the disk at the time.")
@@ -225,15 +249,13 @@ public struct Disk: Sendable {
         return list
     }
 
-    // ---- state: genesis(120) hopCount(u32) hops(304 each: hop(176) details(128)) [details(128) in transit]
-    //      label(307,328) volume
+    // ---- state: genesis hopCount(u32) hops(each hop then its details(128)) [details(128) in transit] label volume.
+    //      Every record says its own length through its keys, signatures and stamp.
 
     /// The state as a file carries it. `transitDetails` are the details of the envelope's hop, written after the hops
     /// for a disk in transit; nil for a disk at rest.
     func serializeState(transitDetails: HopDetails? = nil) -> [UInt8] {
-        let volumeBytes = volume.serialize()
-        var w = ByteWriter(capacity: Format.genesisSize + 4 + chain.count * Format.storedHopSize
-                           + (transitDetails == nil ? 0 : Format.hopDetailsSize) + Format.labelRecordSize + volumeBytes.count)
+        var w = ByteWriter()
         w.append(genesis.bytes)
         w.u32(UInt32(chain.count))
         for hop in chain {
@@ -242,7 +264,7 @@ public struct Disk: Sendable {
         }
         if let transitDetails { w.append(transitDetails.bytes) }
         w.append(label.serialized)
-        w.append(volumeBytes)
+        w.append(volume.serialize())
         return w.bytes
     }
 
@@ -251,28 +273,39 @@ public struct Disk: Sendable {
         try parseState(state, maxHops: maxHops, inTransit: false).disk
     }
 
-    /// Parses a state. A state in transit has the envelope's hop's details after the hops; they are returned beside
-    /// the disk.
+    /// Parses a state front to back, within this reader's ceilings. A state in transit has the envelope's hop's details
+    /// after the hops; they are returned beside the disk.
     static func parseState(_ state: [UInt8], maxHops: Int, inTransit: Bool) throws -> (disk: Disk, details: HopDetails?) {
         var r = ByteReader(state)
-        let genesis = try Genesis.parse(try r.take(Format.genesisSize))
+        let genesis = try Genesis.read(&r)
         let count = try r.u32()
         guard count <= UInt32(maxHops) else { throw FloppynetError(.malformed, "The disk claims \(count) hops, more than this reader accepts.") }
         var chain: [Hop] = []
         chain.reserveCapacity(Int(min(count, 1024)))
+        let chainStart = r.position
         for _ in 0..<count {
-            let hop = try Hop.parse(try r.take(Format.hopSize))
+            let hop = try Hop.read(&r)
             chain.append(hop.with(try HopDetails.parse(try r.take(Format.hopDetailsSize))))
+            guard r.position - chainStart <= Format.maxChainBytes else {
+                throw FloppynetError(.malformed, "The disk's history is larger than this reader accepts.")
+            }
         }
         let transitDetails = inTransit ? try HopDetails.parse(try r.take(Format.hopDetailsSize)) : nil
-        let label = try Label.parse(try r.take(Format.labelRecordSize))
+        let label = try Label.read(&r)
         let volume = try Volume.read(&r)
         guard r.atEnd else { throw FloppynetError(.malformed, "There is extra data after the disk's contents.") }
         return (Disk(genesis: genesis, chain: chain, label: label, volume: volume), transitDetails)
     }
 
+    /// The most a state can inflate to within this reader's ceilings: the largest genesis, the hops up to `maxHops`
+    /// and the chain ceiling, the transit details, the largest label and the largest volume.
     static func maxStateSize(maxHops: Int) -> Int {
-        Format.genesisSize + 4 + maxHops * Format.storedHopSize + Format.hopDetailsSize + Format.labelRecordSize + Format.maxVolumeBytes
+        let key = 3 + Format.maxFieldBytes, signature = 2 + Format.maxFieldBytes, stamp = 3 + Format.maxFieldBytes
+        let genesis = key + 16 + 8 + signature
+        let storedHop = 2 * key + 32 + 8 + stamp + signature + Format.hopDetailsSize
+        let chain = min(Format.maxChainBytes, max(0, maxHops) * storedHop)
+        let label = Format.labelPixelBytes + key + 32 + signature
+        return genesis + 4 + chain + Format.hopDetailsSize + label + Format.maxVolumeBytes
     }
 }
 
@@ -302,13 +335,17 @@ public struct Envelope: Sendable {
         let sealed = flags & Format.flagSealed != 0
         guard !sealed || inTransit else { throw FloppynetError(.malformed, "A disk at rest cannot be sealed.") }
         let payloadLength = Int(file.u32(at: 12))
-        let hopLength = inTransit ? Format.hopSize : 0
-        guard file.count == Format.headerSize + hopLength + payloadLength else {
+        var hop: Hop?
+        var bodyStart = Format.headerSize
+        if inTransit {
+            var r = ByteReader(file, from: Format.headerSize)
+            hop = try Hop.read(&r)
+            bodyStart = r.position
+        }
+        guard file.count == bodyStart + payloadLength else {
             throw FloppynetError(.malformed, "The file is not the length its header says.")
         }
-        let hop = inTransit ? try Hop.parse(Array(file[16..<16 + Format.hopSize])) : nil
-        return Envelope(header: Array(file[0..<16]), hop: hop, sealed: sealed,
-                        payload: Array(file[(16 + hopLength)...]))
+        return Envelope(header: Array(file[0..<Format.headerSize]), hop: hop, sealed: sealed, payload: Array(file[bodyStart...]))
     }
 
     static func build(hop: Hop?, state: [UInt8], sealed: Bool) throws -> [UInt8] {
@@ -337,10 +374,18 @@ public struct Envelope: Sendable {
         return try Disk.parseState(state, maxHops: maxHops, inTransit: inTransit)
     }
 
-    /// The checks anyone can make on the outside: the sender's signature and the stamp.
-    public func checkOutside(stamp: StampParams = .standard) -> (signatureValid: Bool, stampValid: Bool) {
+    /// The checks anyone can make on the outside: the sender's signature, and whether the stamp is valid, meets
+    /// `stamp` and is within `ceiling`. Throws `.unsupported` for a sender's suite or a stamp kind this reader does
+    /// not implement.
+    public func checkOutside(stamp minimum: StampParams = .standard,
+                             ceiling: StampParams = .ceiling) throws -> (signatureValid: Bool, stampValid: Bool) {
         guard let hop else { return (false, false) }
-        return (hop.verifySignature(), hop.verifyStamp(stamp))
+        let signature = try hop.verifySignature()
+        guard let stated = hop.stamp.params else {
+            _ = try hop.verifyStamp() // throws .unsupported
+            return (signature, false)
+        }
+        return (signature, try stated.meets(minimum) && stated.within(ceiling) && hop.verifyStamp())
     }
 }
 
@@ -382,10 +427,11 @@ public enum Forks {
     }
 
     /// True if the two hops with their details, on their own, prove a double hand-off: each hop matches its details,
-    /// the details have the same prev, the same key signed both, both signatures are valid, and the 176 bytes of the
-    /// hops differ. A hop whose details are not known proves nothing.
+    /// the details have the same prev, the same key signed both, both signatures are valid, and the bytes of the hops
+    /// differ. A hop whose details are not known, or whose signature this reader cannot check, proves nothing.
     public static func isForkPair(_ x: Hop, _ y: Hop) -> Bool {
         guard x != y, x.matchesDetails, y.matchesDetails, let a = x.details, let b = y.details else { return false }
-        return a.prev == b.prev && x.from == y.from && x.verifySignature() && y.verifySignature()
+        return a.prev == b.prev && x.from == y.from && x.from.isSupported
+            && (try? x.verifySignature()) == true && (try? y.verifySignature()) == true
     }
 }

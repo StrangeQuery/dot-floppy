@@ -7,7 +7,7 @@ namespace Floppynet;
 /// The cost of a kind 1 stamp. A sender tries nonces until an Argon2id hash of the hop has enough leading zero bits;
 /// a checker computes one hash. The expected number of tries is 2^DifficultyBits.
 /// </summary>
-public sealed record StampParams(int MemoryKiB, int Iterations, int DifficultyBits)
+public sealed record StampParams(long MemoryKiB, int Iterations, int DifficultyBits)
 {
     /// <summary>
     /// The recommended stamp, and this reader's minimum: 32 MiB, one pass, 5 bits (32 tries on average).
@@ -60,16 +60,16 @@ public sealed class StampValue
         if (bytes.Length != Format.StampKind1Size)
             throw new FloppynetException(DiskError.Malformed, "A kind 1 stamp is 14 bytes.");
         uint memory = BinaryPrimitives.ReadUInt32LittleEndian(bytes);
-        if (memory < 8 || memory > int.MaxValue || bytes[4] == 0)
+        if (memory < 8 || bytes[4] == 0)
             throw new FloppynetException(DiskError.Malformed, "A kind 1 stamp needs at least 8 KiB and one pass.");
-        return new StampValue(kind, bytes, new StampParams((int)memory, bytes[4], bytes[5]),
+        return new StampValue(kind, bytes, new StampParams(memory, bytes[4], bytes[5]),
             BinaryPrimitives.ReadUInt64LittleEndian(bytes.AsSpan(6)));
     }
 
     /// <summary>A kind 1 stamp's encoding with a zero nonce: kind(1) length(u16) memory(4) passes(1) bits(1) nonce(8).</summary>
     internal static byte[] Kind1Template(StampParams parameters)
     {
-        if (parameters.MemoryKiB < 8 || parameters.Iterations is < 1 or > 255 || parameters.DifficultyBits is < 0 or > 255)
+        if (parameters.MemoryKiB is < 8 or > uint.MaxValue || parameters.Iterations is < 1 or > 255 || parameters.DifficultyBits is < 0 or > 255)
             throw new ArgumentException("A kind 1 stamp needs at least 8 KiB, 1 to 255 passes and 0 to 255 bits.", nameof(parameters));
         var encoded = new byte[3 + Format.StampKind1Size];
         encoded[0] = Format.StampKind1;
@@ -86,7 +86,7 @@ public static class Stamp
     /// <summary>Argon2id over a hop's bytes from its start through the nonce: everything the signature covers.</summary>
     public static byte[] Hash(ReadOnlySpan<byte> hopSignedBytes, StampParams parameters) =>
         Primitives.Argon2id(hopSignedBytes.ToArray(), Format.StampSalt.ToArray(),
-            parameters.MemoryKiB, parameters.Iterations, Format.HashSize);
+            checked((int)parameters.MemoryKiB), parameters.Iterations, Format.HashSize);
 
     public static bool Check(ReadOnlySpan<byte> hopSignedBytes, StampParams parameters) =>
         LeadingZeroBits(Hash(hopSignedBytes, parameters)) >= parameters.DifficultyBits;

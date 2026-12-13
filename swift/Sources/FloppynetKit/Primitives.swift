@@ -2,12 +2,14 @@ import Compression
 import CryptoKit
 import Foundation
 
-/// Sealing (X25519, HKDF-SHA256, ChaCha20-Poly1305) and raw DEFLATE.
+/// Suite 1 sealing (X25519, HKDF-SHA256, ChaCha20-Poly1305) and raw DEFLATE.
 /// Sealed output: ephemeralPublic(32) || ciphertext || tag(16).
 enum Primitives {
     static let sealOverhead = 32 + 16
 
+    /// Throws `.unsupported` for a recipient of a suite other than 1.
     static func seal(to recipient: PublicKey, associatedData: [UInt8], plaintext: [UInt8]) throws -> [UInt8] {
+        guard recipient.suite == Format.suite1 else { throw Suites.notImplemented(recipient.suite) }
         let ephemeral = Curve25519.KeyAgreement.PrivateKey()
         let ephemeralPublic = Array(ephemeral.publicKey.rawRepresentation)
         let recipientX = Edwards25519.montgomeryU(fromEdwards: recipient.bytes)

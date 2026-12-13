@@ -1,71 +1,104 @@
 import Foundation
 
-/// One hand-off, 176 bytes: from, to, commitment, time, nonce, signature.
+/// One hand-off: from(key) to(key) commitment(32) time(8) stamp signature. Keys, stamp and signature say their own
+/// lengths, so the size of a hop follows from the suites of its keys and the kind of its stamp (193 bytes for suite 1
+/// keys and a kind 1 stamp).
 ///
 /// The commitment is a salted hash of the hop's `HopDetails`, which say which disk state is handed over. The details
 /// travel inside the payload, so a sealed envelope shows who sent the disk to whom and nothing about it. The signature
-/// is by `from` over the first 112 bytes; the stamp is an Argon2id hash of the same 112 bytes.
+/// is by `from`, under its suite, over every byte before it; a kind 1 stamp is an Argon2id hash of the same bytes.
 ///
-/// Two hops are equal when their 176 bytes are; the details are covered by the commitment.
+/// Two hops are equal when their bytes are; the details are covered by the commitment.
 public struct Hop: Sendable, Equatable {
+    /// The whole hop.
     let bytes: [UInt8]
     public let from: PublicKey
     public let to: PublicKey
+    let commitment: [UInt8]
+    /// Unix seconds, the sender's claim.
+    public let time: Int64
+    public let stamp: StampValue
+    /// How many bytes come before the signature.
+    private let signedLength: Int
     /// The details this hop commits to, where they are known: always for a hop in a disk's chain, and for an
     /// envelope's hop once its payload has been opened. Nil for an envelope's hop read from the outside alone.
     public let details: HopDetails?
 
-    var commitment: ArraySlice<UInt8> { bytes[Format.hopCommitmentOffset..<Format.hopCommitmentOffset + 32] }
-    /// Unix seconds, the sender's claim.
-    public var time: Int64 { bytes.i64(at: Format.hopTimeOffset) }
-    var nonce: ArraySlice<UInt8> { bytes[Format.hopNonceOffset..<Format.hopSignedSize] }
-    var signature: ArraySlice<UInt8> { bytes[Format.hopSignedSize..<Format.hopSize] }
-    /// SHA-256 of the 176 bytes. This is what the next hop's details hold as prev.
+    /// Every byte before the signature: what is signed and what is stamped.
+    var signedBytes: ArraySlice<UInt8> { bytes[0..<signedLength] }
+    var signature: ArraySlice<UInt8> { bytes[(signedLength + 2)...] }
+    /// The nonce of a kind 1 stamp, as written.
+    var nonce: [UInt8] { stamp.kind == Format.stampKind1 ? Array(stamp.bytes[6..<14]) : [] }
+    /// SHA-256 of the whole hop. This is what the next hop's details hold as prev.
     public var hash: [UInt8] { sha256(bytes) }
 
     public static func == (a: Hop, b: Hop) -> Bool { a.bytes == b.bytes }
 
-    /// Reads the 176-byte hop alone, as it appears on an envelope.
+    /// Reads one hop, leaving the reader after it.
+    static func read(_ r: inout ByteReader) throws -> Hop {
+        let start = r.position
+        let from = try r.key("The sender's key")
+        let to = try r.key("The recipient's key")
+        let commitment = try r.take(32)
+        let time = try r.i64()
+        let stamp = try r.stamp()
+        let signedLength = r.position - start
+        _ = try r.signature(by: from)
+        return Hop(bytes: r.bytes(from: start), from: from, to: to, commitment: commitment, time: time, stamp: stamp,
+                   signedLength: signedLength, details: nil)
+    }
+
+    /// Reads a hop that fills `bytes` exactly.
     static func parse(_ bytes: [UInt8]) throws -> Hop {
-        guard bytes.count == Format.hopSize else { throw FloppynetError(.malformed, "A hop is the wrong size.") }
-        return Hop(bytes: bytes, from: try PublicKey.read(Array(bytes[0..<32])), to: try PublicKey.read(Array(bytes[32..<64])),
-                   details: nil)
+        var r = ByteReader(bytes)
+        let hop = try read(&r)
+        guard r.atEnd else { throw FloppynetError(.malformed, "A hop has extra bytes after its signature.") }
+        return hop
     }
 
     /// The same hop with its details attached. Whether they match the commitment is checked by `matchesDetails`, as
     /// part of verification, not here.
     func with(_ details: HopDetails) -> Hop {
-        Hop(bytes: bytes, from: from, to: to, details: details)
+        Hop(bytes: bytes, from: from, to: to, commitment: commitment, time: time, stamp: stamp, signedLength: signedLength,
+            details: details)
     }
 
-    /// Builds the hop over `details`, stamps it and signs it. Stamping is the slow part.
+    /// Builds the hop over `details` up to its stamp, stamps it and signs it. Stamping is the slow part.
     static func create(holder: KeyPair, to: PublicKey, details: HopDetails,
                        time: Int64, stamp: StampParams, control: StampControl) throws -> Hop {
-        var w = ByteWriter(capacity: Format.hopSize)
-        w.append(holder.publicKey.bytes)
-        w.append(to.bytes)
+        var w = ByteWriter()
+        w.append(holder.publicKey.encoded)
+        w.append(to.encoded)
         w.append(details.commitment)
         w.i64(time)
-        w.u64(0)
-        let nonce = try Stamp.mine(w.bytes, params: stamp, control: control)
-        var unsigned = Array(w.bytes[0..<Format.hopNonceOffset])
-        withUnsafeBytes(of: nonce.littleEndian) { unsigned += $0 }
-        let signature = holder.sign(Format.hopTag + unsigned)
-        return Hop(bytes: unsigned + signature, from: holder.publicKey, to: to, details: details)
+        w.append(try StampValue.kind1Template(stamp))
+        var signed = w.bytes
+        let nonce = try Stamp.mine(signed, params: stamp, control: control)
+        let nonceOffset = signed.count - 8
+        signed.withUnsafeMutableBytes { $0.storeBytes(of: nonce.littleEndian, toByteOffset: nonceOffset, as: UInt64.self) }
+        let signature = holder.signEncoded(Format.hopTag + signed)
+        return try parse(signed + signature).with(details)
     }
 
     /// True if the hop's details are known and hash to its commitment.
     public var matchesDetails: Bool {
         guard let details else { return false }
-        return details.commitment.elementsEqual(commitment)
+        return details.commitment == commitment
     }
 
-    func verifySignature() -> Bool {
-        from.verify(Format.hopTag + bytes[0..<Format.hopSignedSize], signature: Array(signature))
+    /// Throws `.unsupported` if the sender's suite is one this reader does not implement.
+    func verifySignature() throws -> Bool {
+        try from.verify(Format.hopTag + signedBytes, signature: Array(signature))
     }
 
-    func verifyStamp(_ params: StampParams = .standard) -> Bool {
-        Stamp.isValid(Array(bytes[0..<Format.hopSignedSize]), params: params)
+    /// True if the stamp is valid at the parameters it states. Throws `.unsupported` for a stamp kind this reader does
+    /// not implement. Whether those parameters are enough is the caller's question.
+    func verifyStamp() throws -> Bool {
+        guard let params = stamp.params else {
+            throw FloppynetError(.unsupported,
+                                 "This disk carries a stamp of kind \(stamp.kind), which this version of Floppynet doesn't know. A newer version may.")
+        }
+        return Stamp.isValid(Array(signedBytes), params: params)
     }
 }
 
@@ -75,7 +108,7 @@ public struct Hop: Sendable, Equatable {
 /// hop, so the commitment on the outside cannot be checked against a guess at the contents.
 public struct HopDetails: Sendable, Equatable {
     let bytes: [UInt8]
-    /// SHA-256(tag("floppynet/details/v2") || details): the value the hop carries as its commitment.
+    /// SHA-256(tag("floppynet/details/v3") || details): the value the hop carries as its commitment.
     let commitment: [UInt8]
 
     var salt: ArraySlice<UInt8> { bytes[0..<32] }
@@ -99,17 +132,73 @@ public struct HopDetails: Sendable, Equatable {
     }
 }
 
-/// What a stamp costs: Argon2id memory and the number of leading zero bits the hash needs.
+/// What a kind 1 stamp costs: Argon2id memory and passes, and the number of leading zero bits the hash needs. The
+/// expected number of tries is 2^bits.
 public struct StampParams: Sendable, Equatable {
     public var memoryKiB: Int
+    public var passes: Int
     public var bits: Int
 
-    /// The format's stamp: 32 MiB, one pass, 5 bits.
-    public static let standard = StampParams(memoryKiB: 32 * 1024, bits: 5)
+    /// The recommended stamp, and this reader's minimum: 32 MiB, one pass, 5 bits.
+    public static let standard = StampParams(memoryKiB: 32 * 1024, passes: 1, bits: 5)
+    /// This reader's ceiling: checking a stamp costs one hash at its own parameters, so costlier ones are refused on
+    /// an envelope and not checked further back.
+    public static let ceiling = StampParams(memoryKiB: 1024 * 1024, passes: 16, bits: 255)
 
-    public init(memoryKiB: Int, bits: Int) {
+    public init(memoryKiB: Int, passes: Int = 1, bits: Int) {
         self.memoryKiB = memoryKiB
+        self.passes = passes
         self.bits = bits
+    }
+
+    /// True if every parameter is at least `minimum`'s.
+    public func meets(_ minimum: StampParams) -> Bool {
+        memoryKiB >= minimum.memoryKiB && passes >= minimum.passes && bits >= minimum.bits
+    }
+
+    /// True if memory and passes are at most `ceiling`'s.
+    public func within(_ ceiling: StampParams) -> Bool {
+        memoryKiB <= ceiling.memoryKiB && passes <= ceiling.passes
+    }
+}
+
+/// A hop's stamp as written: kind(1) length(u16) bytes. Kind 1 is memoryKiB(u32) passes(1) bits(1) nonce(8).
+public struct StampValue: Sendable, Equatable {
+    public let kind: UInt8
+    /// The stamp's bytes after its kind and length.
+    public let bytes: [UInt8]
+    /// The parameters of a kind 1 stamp; nil for a kind this reader does not implement.
+    public let params: StampParams?
+
+    public var isSupported: Bool { kind == Format.stampKind1 }
+
+    init(kind: UInt8, bytes: [UInt8]) throws {
+        guard kind != 0, kind != 255 else { throw FloppynetError(.malformed, "Stamp kind \(kind) is reserved.") }
+        self.kind = kind
+        self.bytes = bytes
+        guard kind == Format.stampKind1 else {
+            params = nil
+            return
+        }
+        guard bytes.count == Format.stampKind1Size else { throw FloppynetError(.malformed, "A kind 1 stamp is 14 bytes.") }
+        let memory = bytes.u32(at: 0)
+        guard memory >= 8, bytes[4] != 0 else { throw FloppynetError(.malformed, "A kind 1 stamp needs at least 8 KiB and one pass.") }
+        params = StampParams(memoryKiB: Int(memory), passes: Int(bytes[4]), bits: Int(bytes[5]))
+    }
+
+    /// A kind 1 stamp's encoding with a zero nonce: kind(1) length(u16) memory(4) passes(1) bits(1) nonce(8).
+    static func kind1Template(_ params: StampParams) throws -> [UInt8] {
+        guard (8...Int(UInt32.max)).contains(params.memoryKiB), (1...255).contains(params.passes), (0...255).contains(params.bits) else {
+            throw FloppynetError(.badStamp, "A kind 1 stamp needs at least 8 KiB, 1 to 255 passes and 0 to 255 bits.")
+        }
+        var w = ByteWriter(capacity: 3 + Format.stampKind1Size)
+        w.u8(Format.stampKind1)
+        w.u16(UInt16(Format.stampKind1Size))
+        w.u32(UInt32(params.memoryKiB))
+        w.u8(UInt8(params.passes))
+        w.u8(UInt8(params.bits))
+        w.u64(0)
+        return w.bytes
     }
 }
 
@@ -130,10 +219,11 @@ public struct StampControl: Sendable {
     public static let none = StampControl()
 }
 
-/// Proof of work on a hop: Argon2id over the hop's first 112 bytes must start with `bits` zero bits.
+/// Proof of work on a hop, kind 1: Argon2id over every byte of the hop before its signature, which ends with the
+/// nonce, must start with `bits` zero bits.
 enum Stamp {
     static func hash(_ signed: [UInt8], params: StampParams) -> [UInt8] {
-        Argon2.id(password: signed, salt: Format.stampSalt, memoryKiB: params.memoryKiB, passes: 1, lanes: 1, outputLength: 32)
+        Argon2.id(password: signed, salt: Format.stampSalt, memoryKiB: params.memoryKiB, passes: params.passes, lanes: 1, outputLength: 32)
     }
 
     static func leadingZeroBits(_ digest: [UInt8]) -> Int {
@@ -149,18 +239,19 @@ enum Stamp {
         leadingZeroBits(hash(signed, params: params)) >= params.bits
     }
 
-    /// Tries nonces until one gives a valid stamp, on several threads. Each worker takes every
-    /// `workers`-th nonce from a random start, so the counters cover all 64 bits.
+    /// Tries nonces in the last 8 bytes of `signed` until one gives a valid stamp, on several threads. Each worker
+    /// takes every `workers`-th nonce from a random start, so the counters cover all 64 bits.
     static func mine(_ signed: [UInt8], params: StampParams, control: StampControl) throws -> UInt64 {
         let start = randomBytes(8).withUnsafeBytes { $0.loadUnaligned(as: UInt64.self) }
         let state = MiningState()
         let workers = control.workers
+        let nonceOffset = signed.count - 8
         DispatchQueue.concurrentPerform(iterations: workers) { worker in
             var attempt = signed
             var nonce = start &+ UInt64(worker)
             while !state.isDone {
                 if control.isCancelled() { state.cancel(); return }
-                attempt.withUnsafeMutableBytes { $0.storeBytes(of: nonce.littleEndian, toByteOffset: Format.hopNonceOffset, as: UInt64.self) }
+                attempt.withUnsafeMutableBytes { $0.storeBytes(of: nonce.littleEndian, toByteOffset: nonceOffset, as: UInt64.self) }
                 let valid = isValid(attempt, params: params)
                 control.tries(state.tried())
                 if valid { state.found(nonce); return }

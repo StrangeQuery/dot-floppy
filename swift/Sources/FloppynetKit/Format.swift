@@ -1,4 +1,4 @@
-// Constants of format version 2. Everything that carries the name (magic bytes, extension, key
+// Constants of format version 3. Everything that carries the name (magic bytes, extension, key
 // prefixes, domain tags) is in this file.
 
 public enum Format {
@@ -10,16 +10,18 @@ public enum Format {
     /// PNG-style signature: a high bit, a name, and line endings that break if a channel mangles the file as text.
     public static let magic: [UInt8] = [0x89, 0x46, 0x4C, 0x50, 0x0D, 0x0A, 0x1A, 0x0A]
 
-    static let genesisTag = domainTag("floppynet/genesis/v1")
-    static let hopTag = domainTag("floppynet/hop/v2")
-    static let detailsTag = domainTag("floppynet/details/v2")
-    static let labelTag = domainTag("floppynet/label/v1")
-    static let sealInfo = Array("floppynet/seal/v2".utf8)
-    /// Argon2id salt for stamps. Exactly 16 bytes, no terminator.
-    static let stampSalt = Array("floppynet-stamp2".utf8)
+    static let keyTextTag = domainTag("floppynet/key/v3")
+    static let genesisTag = domainTag("floppynet/genesis/v3")
+    static let hopTag = domainTag("floppynet/hop/v3")
+    static let detailsTag = domainTag("floppynet/details/v3")
+    static let labelTag = domainTag("floppynet/label/v3")
+    /// HKDF info for suite 1 sealing.
+    static let sealInfo = Array("floppynet/seal/v3".utf8)
+    /// Argon2id salt for kind 1 stamps. Exactly 16 bytes, no terminator.
+    static let stampSalt = Array("floppynet-stamp3".utf8)
 
     // ---- container
-    public static let version: UInt8 = 2
+    public static let version: UInt8 = 3
     /// magic(8) version(1) flags(1) reserved(2) payloadLength(4)
     public static let headerSize = 16
     static let flagInTransit: UInt8 = 0x01
@@ -43,22 +45,27 @@ public enum Format {
     public static let labelEdgeFirstRow = labelBackRows
     public static let labelFrontFirstRow = labelBackRows + labelEdgeRows
     public static let labelPixelBytes = labelWidth * labelHeight * 3
-    /// pixels, setter(32), setAt(32), signature(64)
-    static let labelRecordSize = labelPixelBytes + 32 + 32 + 64
 
-    // ---- records
-    static let genesisSize = 120
-    /// from(32) to(32) commitment(32) time(8) nonce(8) signature(64)
-    static let hopSize = 176
-    /// Everything in a hop before the signature: what is signed and what is stamped.
-    static let hopSignedSize = 112
-    static let hopCommitmentOffset = 64
-    static let hopTimeOffset = 96
-    static let hopNonceOffset = 104
+    // ---- suites and records
+    // A key in a record is suite(1) length(u16) bytes; a signature is length(u16) bytes; a stamp is kind(1) length(u16)
+    // bytes. Every record says its own length through them.
+    /// Ed25519 signing, X25519 sealing with HKDF-SHA256 and ChaCha20-Poly1305.
+    public static let suite1: UInt8 = 1
+    /// Argon2id over the hop.
+    public static let stampKind1: UInt8 = 1
+    /// A suite 1 public key or seed.
+    static let suite1KeySize = 32
+    static let suite1SignatureSize = 64
+    /// memoryKiB(u32) passes(1) bits(1) nonce(8)
+    static let stampKind1Size = 14
     /// salt(32) prev(32) volumeHash(32) labelHash(32). The hop commits to them; they travel inside the payload.
     static let hopDetailsSize = 128
-    /// A hop as the state stores it: hop(176) followed by its details(128).
-    static let storedHopSize = hopSize + hopDetailsSize
+
+    // ---- this reader's ceilings (not format limits)
+    /// The longest key, signature or stamp this reader takes, whatever its suite or kind.
+    static let maxFieldBytes = 16_384
+    /// The most bytes of hops, details included, this reader takes in one state.
+    static let maxChainBytes = 64 * 1024 * 1024
 
     private static func domainTag(_ text: String) -> [UInt8] { Array(text.utf8) + [0] }
 }
@@ -68,6 +75,8 @@ public enum DiskError: Sendable {
     case malformed
     /// A format version other than this one, older or newer.
     case unsupportedVersion
+    /// A key of a suite, or a stamp of a kind, that this reader does not implement. A newer reader may accept it.
+    case unsupported
     case badKey
     case badSignature
     case badStamp

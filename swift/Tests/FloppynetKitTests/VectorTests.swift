@@ -1,18 +1,23 @@
 // The disk vectors in spec/vectors, read as Appendix A of the spec says: every listed value is compared, every file in
-// transit is received as the named key, and every file under "invalid" is refused for its reason.
+// transit is received as the named key, every file under "unsupported" is parsed and then refused as unsupported, and
+// every file under "invalid" is refused for its reason.
 
 import Foundation
 import Testing
 @testable import FloppynetKit
 
 private struct Vectors: Decodable {
-    struct Key: Decodable { let seed: String; let secretText: String; let `public`: String; let publicText: String }
+    struct Key: Decodable {
+        let suite: UInt8, seed: String, secretText: String, `public`: String, encoded: String, publicText: String
+        let x25519Secret: String, x25519Public: String
+    }
     struct GenesisV: Decodable { let bytes: String; let maker: String; let time: Int64 }
     struct LabelV: Decodable { let setter: String; let setAt: String; let pixelsSha256: String; let recordSha256: String }
     struct AttachmentV: Decodable { let name: String; let modified: Int64; let data: String }
     struct VolumeV: Decodable { let bytes: String; let sha256: String; let readme: String; let plainText: String; let attachments: [AttachmentV] }
+    struct StampV: Decodable { let bytes: String, kind: UInt8, memoryKiB: Int, passes: Int, bits: Int, nonce: String }
     struct HopV: Decodable {
-        let bytes: String, from: String, to: String, commitment: String, time: Int64, nonce: String, hash: String
+        let bytes: String, from: String, to: String, commitment: String, time: Int64, stamp: StampV, hash: String
         let signedMessage: String, stampHash: String
     }
     struct DetailsV: Decodable { let bytes: String, salt: String, prev: String, volumeHash: String, labelHash: String }
@@ -34,10 +39,14 @@ private struct Vectors: Decodable {
         let wraps: String?
     }
     struct Invalid: Decodable { let file: String; let receiveAs: String; let why: String }
+    struct Unsupported: Decodable { let file: String; let why: String; let load: Bool; let receiveAs: String? }
+    struct StampHash: Decodable { let password: String, salt: String, hash: String, leadingZeroBits: Int }
 
     let keys: [String: Key]
     let disks: [DiskV]
     let invalid: [Invalid]
+    let unsupported: [Unsupported]
+    let stamp: StampHash
 }
 
 private let folder = repoRoot.appending(path: "spec/vectors")
@@ -49,8 +58,15 @@ private func hex(_ s: String) -> [UInt8] { [UInt8](hex: s)! }
 @Test func theTestKeysComeFromTheirSeeds() throws {
     for (name, k) in vectors.keys {
         let pair = try KeyPair(seed: hex(k.seed))
+        #expect(pair.suite == k.suite && pair.publicKey.suite == k.suite, "\(name)")
         #expect(pair.secretText == k.secretText, "\(name)")
         #expect(pair.publicKey.bytes == hex(k.public) && pair.publicKey.text == k.publicText, "\(name)")
+        #expect(pair.publicKey.encoded == hex(k.encoded), "\(name)")
+        #expect(try KeyPair(secretText: k.secretText).publicKey == pair.publicKey, "\(name)")
+        #expect(try PublicKey(text: k.publicText) == pair.publicKey, "\(name)")
+        #expect(Array(pair.sealingKey().rawRepresentation) == hex(k.x25519Secret), "\(name)")
+        #expect(Array(pair.sealingKey().publicKey.rawRepresentation) == hex(k.x25519Public), "\(name)")
+        #expect(Edwards25519.montgomeryU(fromEdwards: pair.publicKey.bytes) == hex(k.x25519Public), "\(name)")
     }
 }
 
@@ -58,11 +74,11 @@ private func hex(_ s: String) -> [UInt8] { [UInt8](hex: s)! }
 private func expectDisk(_ disk: Disk, _ v: Vectors.DiskV) {
     let label = v.label!, volume = v.volume!, genesis = v.genesis!
     #expect(disk.idHex == v.diskId, "\(v.file)")
-    #expect(disk.genesis.bytes == hex(genesis.bytes) && disk.maker.bytes == hex(genesis.maker) && disk.genesis.time == genesis.time, "\(v.file)")
-    #expect(disk.holder.bytes == hex(v.holder!), "\(v.file)")
+    #expect(disk.genesis.bytes == hex(genesis.bytes) && disk.maker.encoded == hex(genesis.maker) && disk.genesis.time == genesis.time, "\(v.file)")
+    #expect(disk.holder.encoded == hex(v.holder!), "\(v.file)")
     #expect(disk.chain.map(\.hash.hex) == v.hops!, "\(v.file)")
     #expect(disk.chain.allSatisfy { $0.matchesDetails }, "\(v.file)")
-    #expect(disk.label.setter.bytes == hex(label.setter) && disk.label.setAt == hex(label.setAt), "\(v.file)")
+    #expect(disk.label.setter.encoded == hex(label.setter) && disk.label.setAt == hex(label.setAt), "\(v.file)")
     #expect(sha256(disk.label.pixels).hex == label.pixelsSha256 && disk.label.hash.hex == label.recordSha256, "\(v.file)")
     #expect(disk.volume.serialize() == hex(volume.bytes) && disk.volume.hash.hex == volume.sha256, "\(v.file)")
     #expect(disk.volume.readme == hex(volume.readme) && disk.volume.readmeText == volume.plainText, "\(v.file)")
@@ -87,13 +103,17 @@ func aDiskInTransitReadsAndIsReceivedAsTheVectorSays(_ name: String) throws {
     let hv = v.hop!, dv = v.details!
     #expect(envelope.header == hex(v.header!))
     #expect(envelope.sealed == (v.state == "in transit, sealed"))
-    #expect(hop.bytes == hex(hv.bytes) && hop.from.bytes == hex(hv.from) && hop.to.bytes == hex(hv.to))
-    #expect(Array(hop.commitment) == hex(hv.commitment) && hop.time == hv.time && Array(hop.nonce) == hex(hv.nonce))
+    #expect(hop.bytes == hex(hv.bytes) && hop.from.encoded == hex(hv.from) && hop.to.encoded == hex(hv.to))
+    #expect(hop.commitment == hex(hv.commitment) && hop.time == hv.time)
+    let sv = hv.stamp
+    #expect([hop.stamp.kind] + [UInt8(hop.stamp.bytes.count), 0] + hop.stamp.bytes == hex(sv.bytes))
+    #expect(hop.stamp.kind == sv.kind && hop.nonce == hex(sv.nonce))
+    #expect(hop.stamp.params == StampParams(memoryKiB: sv.memoryKiB, passes: sv.passes, bits: sv.bits))
     #expect(hop.hash.hex == hv.hash)
-    #expect(Format.hopTag + hop.bytes[0..<Format.hopSignedSize] == hex(hv.signedMessage))
-    #expect(Stamp.hash(Array(hop.bytes[0..<Format.hopSignedSize]), params: .standard).hex == hv.stampHash)
+    #expect(Format.hopTag + hop.signedBytes == hex(hv.signedMessage))
+    #expect(Stamp.hash(Array(hop.signedBytes), params: hop.stamp.params!).hex == hv.stampHash)
     #expect(hop.details == nil && !hop.matchesDetails)
-    #expect(envelope.checkOutside() == (true, true))
+    #expect(try envelope.checkOutside() == (true, true))
 
     let me = try key(v.receiveAs!)
     let (carried, opened) = try envelope.openCarried(envelope.sealed ? me : nil, maxHops: 100)
@@ -126,6 +146,32 @@ func aDiskInTransitReadsAndIsReceivedAsTheVectorSays(_ name: String) throws {
     }
 }
 
+@Test func theStampVectorHashesAsItSays() {
+    let v = vectors.stamp
+    let hash = Stamp.hash(hex(v.password), params: .standard)
+    #expect(Format.stampSalt == hex(v.salt))
+    #expect(hash.hex == v.hash && Stamp.leadingZeroBits(hash) == v.leadingZeroBits)
+}
+
+@Test(arguments: vectors.unsupported.map(\.file))
+func anUnsupportedFileParsesAndIsRefusedAsUnsupported(_ name: String) throws {
+    let v = vectors.unsupported.first { $0.file == name }!
+    let bytes = try file(name)
+    do {
+        if v.load {
+            // It parses: the refusal comes from verifying, not from reading.
+            let envelope = try Envelope.parse(bytes)
+            _ = try envelope.openCarried(nil, maxHops: 100)
+            _ = try DiskFile.load(bytes, options: .standard)
+        } else {
+            _ = try Disk.receive(bytes, as: try key(v.receiveAs!))
+        }
+        Issue.record("\(name) was accepted: \(v.why)")
+    } catch let error as FloppynetError {
+        #expect(error.code == .unsupported, "\(name): \(error)")
+    }
+}
+
 @Test(arguments: vectors.invalid.map(\.file).indices)
 func anInvalidFileIsRefused(_ index: Int) throws {
     let bad = vectors.invalid[index]
@@ -148,7 +194,7 @@ func anInvalidFileIsRefused(_ index: Int) throws {
 
 @Test func aFileOfAnotherVersionIsUnsupported() throws {
     var v1 = try file("minted.floppy")
-    for version: UInt8 in [1, 3] {
+    for version: UInt8 in [0, 1, 2, 4] {
         v1[8] = version
         do {
             _ = try DiskFile.load(v1)

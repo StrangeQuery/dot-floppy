@@ -840,12 +840,12 @@ Check.Run("a hop commits to its details, and is signed and stamped over everythi
     Check.Bytes(bob.Public.Encoded, bytes.AsSpan(Size.HopTo, Size.Key), "to at 35");
     Check.Bytes(System.Security.Cryptography.SHA256.HashData([.. "floppynet/details/v3\0"u8, .. details.Serialize()]), bytes.AsSpan(Size.HopCommitment, 32), "commitment at 70");
     Check.Equal(t0.AddMinutes(1).ToUnixTimeSeconds(), BitConverter.ToInt64(bytes, Size.HopTime));
-    Check.Bytes([1, 14, 0, .. BitConverter.GetBytes(cheap.MemoryKiB), (byte)cheap.Iterations, (byte)cheap.DifficultyBits],
+    Check.Bytes([1, 14, 0, .. BitConverter.GetBytes((uint)cheap.MemoryKiB), (byte)cheap.Iterations, (byte)cheap.DifficultyBits],
         bytes.AsSpan(Size.HopStamp, 3 + 6), "stamp at 110: kind 1, length 14, memory, passes, bits");
     Check.Bytes(System.Security.Cryptography.SHA256.HashData(bytes), hop.Hash(), "hash of the whole hop");
     Check.Bytes([64, 0], bytes.AsSpan(Size.HopSigned, 2), "signature length");
     Check.True(alice.Public.Verify([.. "floppynet/hop/v3\0"u8, .. bytes.AsSpan(0, Size.HopSigned)], bytes.AsSpan(Size.HopSigned + 2, 64)), "signature over the tag and bytes 0..127");
-    Check.Bytes(Primitives.Argon2id(bytes[..Size.HopSigned], "floppynet-stamp3"u8.ToArray(), cheap.MemoryKiB, cheap.Iterations, 32),
+    Check.Bytes(Primitives.Argon2id(bytes[..Size.HopSigned], "floppynet-stamp3"u8.ToArray(), (int)cheap.MemoryKiB, cheap.Iterations, 32),
         Stamp.Hash(bytes.AsSpan(0, Size.HopSigned), cheap), "stamp over bytes 0..127 with the stamp3 salt");
 
     Check.Bytes(disk.Tip, details.Prev, "prev is the tip");
