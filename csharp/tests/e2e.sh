@@ -31,8 +31,8 @@ has() { grep -q -- "$1" <<<"$2" || die "expected \"$1\" in: $2"; }
 step "Three people make keys and trade them as plain text"
 for who in alice bob carol; do as "$who" keygen >/dev/null; done
 alice_key="$(as alice whoami)"; bob_key="$(as bob whoami)"; carol_key="$(as carol whoami)"
-[[ "$alice_key" == floppy:* && ${#alice_key} -eq 63 ]] || die "public key shape: $alice_key"
-ok "a public key is one 63-character line: ${alice_key:0:16}..."
+[[ "$alice_key" == floppy:* && ${#alice_key} -eq 62 ]] || die "public key shape: $alice_key"
+ok "a public key is one 62-character line: ${alice_key:0:16}..."
 must_fail "already have a key" alice keygen
 as alice contact add bob "$bob_key" >/dev/null
 as alice contact add carol "$carol_key" >/dev/null

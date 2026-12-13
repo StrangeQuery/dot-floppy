@@ -89,7 +89,7 @@ Check.Run("public key string round-trips and is one line of text", () =>
 {
     var text = alice.Public.ToString();
     Check.True(text.StartsWith("floppy:"), "prefix");
-    Check.Equal(63, text.Length, "length");
+    Check.Equal(62, text.Length, "length");
     Check.True(PublicKey.Parse(text).Equals(alice.Public), "round trip");
     Check.True(PublicKey.Parse("  " + text.ToUpperInvariant().Replace("FLOPPY:", "floppy:") + "\n").Equals(alice.Public), "case and whitespace tolerated");
 });

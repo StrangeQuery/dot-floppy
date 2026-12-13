@@ -41,13 +41,7 @@ internal sealed class Home
     {
         if (!_read)
         {
-            _key = null;
-            if (Store.Read() is { } secret)
-            {
-                _key = KeyPair.ParseKeptSecret(secret, out bool old);
-                if (old)
-                    Store.Write(_key.ToSecretString());
-            }
+            _key = Store.Read() is { } secret ? KeyPair.ParseSecret(secret) : null;
             _read = true;
         }
         return _key;

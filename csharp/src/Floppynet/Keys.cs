@@ -73,7 +73,7 @@ public sealed class PublicKey : IEquatable<PublicKey>
         _ => throw Suites.NotImplemented(Suite),
     };
 
-    /// <summary>The string people paste to each other: prefix, then base32 of the suite, the key and a two-byte checksum.</summary>
+    /// <summary>The string people paste to each other: prefix, then base32 of the key and a two-byte checksum (with the suite first, for suites other than 1).</summary>
     public override string ToString() => KeyText.Encode(Format.PublicKeyPrefix, Suite, _bytes);
 
     /// <summary>Shortened form for display only.</summary>
@@ -162,32 +162,6 @@ public sealed class KeyPair
         return new KeyPair(seed);
     }
 
-    /// <summary>
-    /// Reads a secret key an app kept for its own user: key text of this version, or the version 2 form (prefix, then
-    /// base32 of seed(32) and SHA-256(prefix || seed)[0..2]), which older apps wrote. The seed is the same either way.
-    /// <paramref name="old"/> says the text was the old form, so the caller can write it back as <see cref="ToSecretString"/>.
-    /// For keys an app kept, not for text a person pastes.
-    /// </summary>
-    public static KeyPair ParseKeptSecret(string text, out bool old)
-    {
-        old = false;
-        try
-        {
-            return ParseSecret(text);
-        }
-        catch (FloppynetException e) when (e.Error == DiskError.BadKey)
-        {
-            var trimmed = text.Trim();
-            var prefix = Format.SecretKeyPrefix;
-            if (!trimmed.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
-                || !Base32.TryDecode(trimmed.AsSpan(prefix.Length), out var decoded) || decoded.Length != 34
-                || !decoded.AsSpan(32).SequenceEqual(Primitives.Sha256(Encoding.ASCII.GetBytes(prefix), decoded.AsSpan(0, 32)).AsSpan(0, 2)))
-                throw;
-            old = true;
-            return new KeyPair(decoded[..32]);
-        }
-    }
-
     internal byte[] X25519Secret() => Primitives.X25519SecretFromSeed(_seed);
 }
 
@@ -204,19 +178,19 @@ public static class Suites
 }
 
 /// <summary>
-/// prefix + base32(suite || key || checksum), checksum = first two bytes of
-/// SHA-256(tag("floppynet/key/v3") || prefix || suite || key). Key text has no length field: the suite gives the key's
-/// length. The tag keeps version 2 key text, whose bytes would otherwise check out, from reading as a key of some suite.
+/// Key text. Suite 1 uses the short form, prefix + base32(key || checksum) with checksum = SHA-256(prefix || key)[0..2],
+/// exactly as format version 2 wrote it, so keys already exchanged stay valid. Other suites use the long form,
+/// prefix + base32(suite || key || checksum) with checksum = SHA-256(tag("floppynet/key/v3") || prefix || suite || key)[0..2].
+/// Key text has no length field: the suite gives the key's length.
 /// </summary>
 internal static class KeyText
 {
     public static string Encode(string prefix, byte suite, ReadOnlySpan<byte> key)
     {
-        var buffer = new byte[1 + key.Length + 2];
-        buffer[0] = suite;
-        key.CopyTo(buffer.AsSpan(1));
-        Checksum(prefix, buffer.AsSpan(0, 1 + key.Length)).CopyTo(buffer, 1 + key.Length);
-        return prefix + Base32.Encode(buffer);
+        if (suite == Format.Suite1)
+            return prefix + Base32.Encode([.. key, .. ShortChecksum(prefix, key)]);
+        byte[] body = [suite, .. key];
+        return prefix + Base32.Encode([.. body, .. LongChecksum(prefix, body)]);
     }
 
     public static (byte Suite, byte[] Key) Decode(string prefix, string text, string what)
@@ -226,12 +200,16 @@ internal static class KeyText
             throw new FloppynetException(DiskError.BadKey, $"A {what} starts with \"{prefix}\".");
         if (!Base32.TryDecode(trimmed.AsSpan(prefix.Length), out var decoded) || decoded.Length < 3)
             throw new FloppynetException(DiskError.BadKey, $"That {what} is the wrong length or has characters that don't belong.");
+        if (decoded.Length == Format.Suite1KeySize + 2
+            && decoded.AsSpan(Format.Suite1KeySize).SequenceEqual(ShortChecksum(prefix, decoded.AsSpan(0, Format.Suite1KeySize))))
+            return (Format.Suite1, decoded[..Format.Suite1KeySize]);
+
         var body = decoded.AsSpan(0, decoded.Length - 2);
-        if (!decoded.AsSpan(decoded.Length - 2).SequenceEqual(Checksum(prefix, body)))
+        if (!decoded.AsSpan(decoded.Length - 2).SequenceEqual(LongChecksum(prefix, body)))
             throw new FloppynetException(DiskError.BadKey, $"That {what} has a typo in it: the checksum doesn't match.");
         byte suite = body[0];
-        if (suite == 0 || suite == 255)
-            throw new FloppynetException(DiskError.BadKey, $"That {what} names suite {suite}, which is reserved.");
+        if (suite is 0 or Format.Suite1 or 255)
+            throw new FloppynetException(DiskError.BadKey, $"That {what} names suite {suite}, which is never written this way.");
         int size = Suites.KeyTextSize(suite);
         if (size < 0)
             throw Suites.NotImplemented(suite);
@@ -240,6 +218,9 @@ internal static class KeyText
         return (suite, body[1..].ToArray());
     }
 
-    private static byte[] Checksum(string prefix, ReadOnlySpan<byte> body) =>
+    private static byte[] ShortChecksum(string prefix, ReadOnlySpan<byte> key) =>
+        Primitives.Sha256(Encoding.ASCII.GetBytes(prefix), key).AsSpan(0, 2).ToArray();
+
+    private static byte[] LongChecksum(string prefix, ReadOnlySpan<byte> body) =>
         Primitives.Sha256([.. Format.KeyTextTag, .. Encoding.ASCII.GetBytes(prefix)], body).AsSpan(0, 2).ToArray();
 }

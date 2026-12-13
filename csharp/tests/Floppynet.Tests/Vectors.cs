@@ -396,10 +396,11 @@ internal static class Vectors
             .First(t => t.IndexOf('k', Format.PublicKeyPrefix.Length) > 0);
         int k = withK.IndexOf('k', Format.PublicKeyPrefix.Length);
         var kelvin = withK[..k] + '\u212A' + withK[(k + 1)..];
-        // The same key as version 2 wrote it: no suite byte, and a checksum without the key text tag.
+        // Suite 1 is only ever written in the short form; the same key in the long form is refused.
         var alice = TestKey("alice").Public.Bytes.ToArray();
-        var oldChecksum = SHA256.HashData([.. Encoding.ASCII.GetBytes(Format.PublicKeyPrefix), .. alice]).AsSpan(0, 2).ToArray();
-        var version2 = Format.PublicKeyPrefix + Base32.Encode([.. alice, .. oldChecksum]);
+        byte[] longBody = [1, .. alice];
+        var longChecksum = SHA256.HashData([.. Format.KeyTextTag, .. Encoding.ASCII.GetBytes(Format.PublicKeyPrefix), .. longBody]).AsSpan(0, 2).ToArray();
+        var suite1Long = Format.PublicKeyPrefix + Base32.Encode([.. longBody, .. longChecksum]);
         return
         [
             new JsonObject { ["text"] = Text(identity), ["why"] = "the neutral point (small order)" },
@@ -407,9 +408,9 @@ internal static class Vectors
             new JsonObject { ["text"] = Text(notOnCurve), ["why"] = "not a point on the curve" },
             new JsonObject { ["text"] = badChecksum, ["why"] = "the checksum does not match" },
             new JsonObject { ["text"] = kelvin, ["why"] = "a Kelvin sign (U+212A) where a k belongs; only ASCII letters fold" },
-            new JsonObject { ["text"] = Text(alice, 0), ["why"] = "suite 0, which is reserved" },
-            new JsonObject { ["text"] = version2, ["why"] = "version 2 key text: no suite byte, and its checksum does not match" },
-            new JsonObject { ["text"] = Text(alice, 254), ["why"] = "a well-formed key of suite 254, which no reader implements", ["unsupported"] = true },
+            new JsonObject { ["text"] = Text(alice, 0), ["why"] = "suite 0, which is reserved, in the long form" },
+            new JsonObject { ["text"] = suite1Long, ["why"] = "suite 1 in the long form, which is never written; suite 1 keys use the short form" },
+            new JsonObject { ["text"] = Text(alice, 254), ["why"] = "a well-formed long-form key of suite 254, which no reader implements", ["unsupported"] = true },
         ];
     }
 

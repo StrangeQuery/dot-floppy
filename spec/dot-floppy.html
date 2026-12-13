@@ -1692,7 +1692,7 @@ li > p:last-of-type:only-child {
           </thead>
           <tbody>
             <tr>
-              <td class="text-left" rowspan="1" colspan="1">Key text checksum</td>
+              <td class="text-left" rowspan="1" colspan="1">Key text checksum, long form</td>
               <td class="text-left" rowspan="1" colspan="1">tag("floppynet/key/v3")</td>
               <td class="text-left" rowspan="1" colspan="1">17</td>
             </tr>
@@ -1912,20 +1912,25 @@ suite 1:   key       = 01 || 20 00 || 32 bytes        (35 bytes)
 <a href="#section-3.3" class="section-number selfRef">3.3. </a><a href="#name-key-text" class="section-name selfRef">Key Text</a>
         </h3>
 <p id="section-3.3-1">A key is written as text: a prefix, then base32 <span>[<a href="#RFC4648" class="cite xref">RFC4648</a>]</span> in lowercase ("a" to "z", "2" to "7"), without
-        padding, of:<a href="#section-3.3-1" class="pilcrow">¶</a></p>
+        padding. Suite 1 keys have a short form, which is the form every
+        suite 1 key is written in; keys of every other suite have a long form
+        that names the suite:<a href="#section-3.3-1" class="pilcrow">¶</a></p>
 <div class="lang-pseudocode sourcecode" id="section-3.3-2">
 <pre>
-suite(1) || key || checksum(2)
-checksum = SHA-256(tag("floppynet/key/v3") || prefix || suite
-                   || key)[0..2]
+suite 1:      key(32) || checksum(2)
+              checksum = SHA-256(prefix || key)[0..2]
+
+other suites: suite(1) || key || checksum(2)
+              checksum = SHA-256(tag("floppynet/key/v3") || prefix
+                                 || suite || key)[0..2]
 </pre><a href="#section-3.3-2" class="pilcrow">¶</a>
 </div>
 <p id="section-3.3-3">"key" is the public key, or for secret key text the secret key,
         with the length its suite gives; key text has no length field. The
         prefix is hashed as ASCII, exactly as listed in <a href="#key-prefix" class="auto internal xref">Table 3</a>. The base32 packs the bytes most significant bit
         first, as <span>[<a href="#RFC4648" class="cite xref">RFC4648</a>]</span> does; spare bits in the last
-        character, if the byte count leaves any, <span class="bcp14">MUST</span> be
-        zero.<a href="#section-3.3-3" class="pilcrow">¶</a></p>
+        character <span class="bcp14">MUST</span> be zero. For suite 1 the 34 bytes make
+        55 characters, whose last carries 3 spare bits.<a href="#section-3.3-3" class="pilcrow">¶</a></p>
 <span id="name-key-text-prefixes"></span><div id="key-prefix">
 <table class="center" id="table-3">
           <caption>
@@ -1943,20 +1948,21 @@ checksum = SHA-256(tag("floppynet/key/v3") || prefix || suite
             <tr>
               <td class="text-left" rowspan="1" colspan="1">public key</td>
               <td class="text-left" rowspan="1" colspan="1">floppy:</td>
-              <td class="text-left" rowspan="1" colspan="1">63 characters</td>
+              <td class="text-left" rowspan="1" colspan="1">62 characters</td>
             </tr>
             <tr>
               <td class="text-left" rowspan="1" colspan="1">secret key</td>
               <td class="text-left" rowspan="1" colspan="1">floppy‑secret:</td>
-              <td class="text-left" rowspan="1" colspan="1">70 characters</td>
+              <td class="text-left" rowspan="1" colspan="1">69 characters</td>
             </tr>
           </tbody>
         </table>
 </div>
-<p id="section-3.3-5">For suite 1, 1 + 32 + 2 = 35 bytes make exactly 56 characters,
-        with no spare bits. The tag in the checksum means that version 2 key
-        text, which had no suite byte and a checksum without the tag, fails
-        the checksum rather than reading as a key of some other suite.<a href="#section-3.3-5" class="pilcrow">¶</a></p>
+<p id="section-3.3-5">The short form is exactly the key text of format version 2, so keys
+        that people have already exchanged stay valid, and key text passes
+        between readers of either version. A suite with 31-byte keys is never
+        assigned, so that no long-form text decodes to the 34 bytes of the
+        short form.<a href="#section-3.3-5" class="pilcrow">¶</a></p>
 <p id="section-3.3-6">Reading key text:<a href="#section-3.3-6" class="pilcrow">¶</a></p>
 <ul class="normal">
 <li class="normal" id="section-3.3-7.1">White space before and after the text is ignored. White space
@@ -1970,17 +1976,21 @@ checksum = SHA-256(tag("floppynet/key/v3") || prefix || suite
           outside the alphabet even if a Unicode case mapping turns it into an
           ASCII letter (U+212A KELVIN SIGN, for example).<a href="#section-3.3-7.2" class="pilcrow">¶</a>
 </li>
-          <li class="normal" id="section-3.3-7.3">A reader <span class="bcp14">MUST</span> refuse anything else: a wrong
+          <li class="normal" id="section-3.3-7.3">If the text decodes to 34 bytes and their last two are the
+          suite 1 checksum of the first 32, it is a suite 1 key. Otherwise it
+          is read in the long form.<a href="#section-3.3-7.3" class="pilcrow">¶</a>
+</li>
+          <li class="normal" id="section-3.3-7.4">A reader <span class="bcp14">MUST</span> refuse anything else: a wrong
           prefix (including public key text where secret key text is expected,
           and the reverse), white space or "=" inside, characters outside the
-          alphabet, non-zero spare bits, a wrong checksum, suite 0 or 255, a
-          length other than its suite's, and a public key that is not valid
-          for its suite.<a href="#section-3.3-7.3" class="pilcrow">¶</a>
+          alphabet, non-zero spare bits, a wrong checksum, suite 0, 1 or 255
+          in the long form, a length other than its suite's, and a public key
+          that is not valid for its suite.<a href="#section-3.3-7.4" class="pilcrow">¶</a>
 </li>
-          <li class="normal" id="section-3.3-7.4">Key text that is well formed but of a suite the reader does not
-          implement is unsupported. A reader can tell this once it has decoded
-          the text, since the checksum covers the bytes whatever their
-          suite.<a href="#section-3.3-7.4" class="pilcrow">¶</a>
+          <li class="normal" id="section-3.3-7.5">Long-form key text that is well formed but of a suite the reader
+          does not implement is unsupported. A reader can tell this once it
+          has decoded the text, since the checksum covers the bytes whatever
+          their suite.<a href="#section-3.3-7.5" class="pilcrow">¶</a>
 </li>
         </ul>
 <p id="section-3.3-8">The checksum is always computed over the prefix as listed in <a href="#key-prefix" class="auto internal xref">Table 3</a>, in lowercase, whatever case the text was
@@ -2188,7 +2198,8 @@ offset  size  field
         implementation does this by reading the state from the inflating
         stream as it goes: it refuses a hopCount above its ceiling before
         reading any hop, a key, signature or stamp longer than 16,384 bytes
-        before reading it, hops that add up to more than 64 MiB, a
+        before reading it, hops that with their details add up to more than
+        64 MiB, a
         readmeLength above 1,474,560 before reading the README, and a running
         total of README and data lengths above 1,474,560 before reading that
         attachment's data; after the volume it inflates at most one more byte,
@@ -2942,7 +2953,8 @@ then per attachment, in ascending order of name bytes:
 </li>
           <li id="section-8.4-2.2">The envelope's hop is addressed to the recipient's key; its
           signature verifies; its stamp meets the recipient's minimum and is
-          within its ceiling (<a href="#stamp" class="auto internal xref">Section 6.4</a>); and the stamp is
+          within its ceiling (<a href="#stamp" class="auto internal xref">Section 6.4</a>), a stamp of a kind the
+          recipient does not implement being unsupported; and the stamp is
           valid.<a href="#section-8.4-2.2" class="pilcrow">¶</a>
 </li>
           <li id="section-8.4-2.3">The payload is opened (unsealed if sealed, <a href="#sealing" class="auto internal xref">Section 5</a>): a sealed payload too short for its suite (48
@@ -3012,7 +3024,7 @@ then per attachment, in ascending order of name bytes:
 <div class="alignLeft art-ascii-art art-text artwork" id="section-9.1-2">
 <pre>
 -----BEGIN FLOPPY-----
-iUZMUA0KGgoBAwAA...
+iUZMUA0KGgoDAwAA...
 -----END FLOPPY-----
 </pre><a href="#section-9.1-2" class="pilcrow">¶</a>
 </div>
@@ -3916,9 +3928,9 @@ colour = palette[diskId[0] mod 10]
         2, a value that is not a point on the curve, a key text whose
         checksum does not match, a key text with a Kelvin sign (U+212A) in
         place of a "k", which is outside the alphabet because only ASCII
-        letters fold (<a href="#key-text" class="auto internal xref">Section 3.3</a>), suite 0, a version 2 key
-        text (62 characters, with no suite byte), and a well-formed key text
-        of suite 254, which is unsupported.<a href="#appendix-A.1-17" class="pilcrow">¶</a></p>
+        letters fold (<a href="#key-text" class="auto internal xref">Section 3.3</a>), suite 0 and suite 1 in the
+        long form, and a well-formed long-form key text of suite 254, which
+        is unsupported.<a href="#appendix-A.1-17" class="pilcrow">¶</a></p>
 <p id="appendix-A.1-18">"badSignatures" lists signatures, each with "publicKey", "message",
         "signature", "valid" and "why": a good signature, and the same
         signature with L added to S, which is not valid.<a href="#appendix-A.1-18" class="pilcrow">¶</a></p>
