@@ -39,9 +39,9 @@ func labelPattern(_ seed: UInt8) -> [UInt8] {
 @Test func keyTextRoundTripsAndHasTheRightShape() throws {
     let pair = KeyPair.generate()
     let text = pair.publicKey.text
-    #expect(text.hasPrefix("floppy:") && text.count == 63)
+    #expect(text.hasPrefix("floppy:") && text.count == 62)
     #expect(try PublicKey(text: "  \(text.uppercased())\n") == pair.publicKey)
-    #expect(pair.secretText.count == 70)
+    #expect(pair.secretText.count == 69)
     #expect(try KeyPair(secretText: pair.secretText).publicKey == pair.publicKey)
 }
 
@@ -74,7 +74,8 @@ func labelPattern(_ seed: UInt8) -> [UInt8] {
 @Test func keyTextNamesItsSuiteAndAKeyInARecordSaysItsLength() throws {
     let pair = KeyPair.generate()
     #expect(pair.publicKey.suite == 1 && pair.publicKey.encoded == [1, 32, 0] + pair.publicKey.bytes)
-    #expect(Base32.decode(String(pair.publicKey.text.dropFirst(7)))!.prefix(33) == [1] + pair.publicKey.bytes[...])
+    // Suite 1 key text is the short form, with no suite byte.
+    #expect(Base32.decode(String(pair.publicKey.text.dropFirst(7)))!.prefix(32) == pair.publicKey.bytes[...])
     // A key of a suite this reader does not implement is read and compared, and its signatures cannot be checked.
     let stranger = try PublicKey(suite: 254, bytes: pair.publicKey.bytes)
     #expect(!stranger.isSupported && stranger != pair.publicKey)
@@ -90,20 +91,22 @@ func labelPattern(_ seed: UInt8) -> [UInt8] {
     }
 }
 
-@Test func aSecretKeyKeptInTheVersion2FormIsReadAndReportedAsOld() throws {
-    let pair = KeyPair.generate()
-    let (now, nowOld) = try KeyPair.parseKeptSecret(pair.secretText)
-    #expect(now.publicKey == pair.publicKey && !nowOld)
-
-    // prefix + base32(seed(32) || SHA-256(prefix || seed)[0..2])
-    let prefix = Format.secretKeyPrefix
-    let seed = Base32.decode(String(pair.secretText.dropFirst(prefix.count)))![1..<33].map { $0 }
-    let v2 = prefix + Base32.encode(seed + sha256(Array(prefix.utf8), seed).prefix(2))
-    #expect(v2.count == 69)
-    #expect(throws: FloppynetError.self) { try KeyPair(secretText: v2) }
-    let (kept, old) = try KeyPair.parseKeptSecret("  " + v2 + "\n")
-    #expect(kept.publicKey == pair.publicKey && old)
-    #expect(throws: FloppynetError.self) { try KeyPair.parseKeptSecret(String(v2.dropLast()) + (v2.last == "a" ? "b" : "a")) }
+@Test func suite1KeyTextIsTheVersion2FormAndTheLongFormOfSuite1IsRefused() throws {
+    let seed = [UInt8](repeating: 7, count: 32)
+    let pair = try KeyPair(seed: seed)
+    // prefix + base32(key(32) || SHA-256(prefix || key)[0..2]), as format version 2 wrote it.
+    for (prefix, key) in [(Format.publicKeyPrefix, pair.publicKey.bytes), (Format.secretKeyPrefix, seed)] {
+        let short = prefix + Base32.encode(key + sha256(Array(prefix.utf8), key).prefix(2))
+        let long = prefix + Base32.encode([1] + key + sha256(Format.keyTextTag, Array(prefix.utf8), [1] + key).prefix(2))
+        if prefix == Format.publicKeyPrefix {
+            #expect(short == pair.publicKey.text)
+            #expect(throws: FloppynetError.self) { try PublicKey(text: long) }
+        } else {
+            #expect(short == pair.secretText)
+            #expect(try KeyPair(secretText: "  " + short + "\n").publicKey == pair.publicKey)
+            #expect(throws: FloppynetError.self) { try KeyPair(secretText: long) }
+        }
+    }
 }
 
 @Test func theIdentityPointIsNotAKey() {

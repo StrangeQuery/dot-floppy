@@ -96,32 +96,32 @@ await check('Ed25519 matches RFC 8032 test vector 1', () => {
 
 await check('key text round-trips, tolerates case, and catches typos', async () => {
   const str = alice.toString();
-  assert(str.startsWith('floppy:') && str.length === 63, 'a 63-character public key');
+  assert(str.startsWith('floppy:') && str.length === 62, 'a 62-character public key');
   same(D.parsePublicKey(`  ${str.toUpperCase().replace('FLOPPY:', 'floppy:')}\n`), alice.publicKey);
   const typo = str.slice(0, 20) + (str[20] === 'a' ? 'b' : 'a') + str.slice(21);
   await throws('BadKey', () => D.parsePublicKey(typo));
   await throws('BadKey', () => D.parsePublicKey(alice.toSecretString()));
   same(D.KeyPair.fromSecretString(alice.toSecretString()).publicKey, alice.publicKey);
-  assert(alice.toSecretString().length === 70, 'a 70-character secret key');
+  assert(alice.toSecretString().length === 69, 'a 69-character secret key');
   same(D.parsePublicKey(`\u00a0${str}\u2028`), alice.publicKey, 'Unicode white space around it is ignored');
   await throws('BadKey', () => D.parsePublicKey(str.slice(0, 30) + ' ' + str.slice(30)));
 });
 
-await check('a secret key kept in the version 2 form is read, and said to be old', async () => {
-  const prefix = 'floppy-secret:';
-  const seed = Uint8Array.from({ length: 32 }, (_, i) => i * 5 + 1);
+await check('suite 1 key text is the version 2 short form; suite 1 in the long form is refused', async () => {
   const b32 = (bytes) => { let out = '', buffer = 0, bits = 0; for (const b of bytes) { buffer = (buffer << 8) | b; bits += 8; while (bits >= 5) { out += 'abcdefghijklmnopqrstuvwxyz234567'[(buffer >> (bits - 5)) & 31]; bits -= 5; } } return bits ? out + 'abcdefghijklmnopqrstuvwxyz234567'[(buffer << (5 - bits)) & 31] : out; };
-  const version2 = prefix + b32(D.concat(seed, D.sha256(utf8(prefix), seed).subarray(0, 2)));
-  assert(version2.length === 69, 'the old form is 69 characters');
-  await throws('BadKey', () => D.KeyPair.fromSecretString(version2));
-  const kept = D.KeyPair.parseKeptSecret(`  ${version2}\n`);
-  assert(kept.old === true, 'said to be old');
-  same(kept.keyPair.publicKey, new D.KeyPair(seed).publicKey, 'the same key');
-  const again = D.KeyPair.parseKeptSecret(kept.keyPair.toSecretString());
-  assert(again.old === false, 'the rewritten text is current');
-  same(again.keyPair.publicKey, kept.keyPair.publicKey, 'and the same key');
-  await throws('BadKey', () => D.KeyPair.parseKeptSecret(version2.slice(0, -1) + (version2.endsWith('a') ? 'b' : 'a')));
-  await throws('BadKey', () => D.KeyPair.parseKeptSecret(alice.toString()));
+  const seed = Uint8Array.from({ length: 32 }, (_, i) => i * 5 + 1);
+  const key = new D.KeyPair(seed);
+  const secretPrefix = 'floppy-secret:', publicPrefix = 'floppy:';
+  const version2Secret = secretPrefix + b32(D.concat(seed, D.sha256(utf8(secretPrefix), seed).subarray(0, 2)));
+  assert(key.toSecretString() === version2Secret, 'secret text is exactly what version 2 wrote');
+  same(D.KeyPair.fromSecretString(`  ${version2Secret}\n`).publicKey, key.publicKey, 'and reads back as the same key');
+  const pub = D.keyBytes(key.publicKey);
+  const version2Public = publicPrefix + b32(D.concat(pub, D.sha256(utf8(publicPrefix), pub).subarray(0, 2)));
+  assert(key.toString() === version2Public, 'public text is exactly what version 2 wrote');
+  const longBody = D.concat(Uint8Array.of(1), pub);
+  const longChecksum = D.sha256(utf8('floppynet/key/v3\0'), utf8(publicPrefix), longBody).subarray(0, 2);
+  await throws('BadKey', () => D.parsePublicKey(publicPrefix + b32(D.concat(longBody, longChecksum))));
+  await throws('BadKey', () => D.KeyPair.fromSecretString(version2Secret.slice(0, -1) + (version2Secret.endsWith('a') ? 'b' : 'a')));
 });
 
 await check('keys in records say their suite and length; unknown suites are kept, reserved ones refused', async () => {
@@ -131,7 +131,7 @@ await check('keys in records say their suite and length; unknown suites are kept
   const stranger = D.encodeKey(254, new Uint8Array(32).fill(9));
   assert(D.keySuite(stranger) === 254 && D.isValidPublicKey(stranger), 'a key of suite 254 is taken as it is');
   assert(!D.equal(stranger, D.encodeKey(253, new Uint8Array(32).fill(9))), 'the same bytes in another suite are another key');
-  assert(D.publicKeyToString(stranger).length === 63, 'and can be written as text');
+  assert(D.publicKeyToString(stranger).length === 63, 'and can be written as text, in the long form');
   await throws('Unsupported', () => D.parsePublicKey(D.publicKeyToString(stranger)));
   await throws('BadKey', () => D.encodeKey(0, new Uint8Array(32)));
   await throws('BadKey', () => D.encodeKey(255, new Uint8Array(32)));

@@ -287,13 +287,21 @@ const asciiLower = (s) => s.replace(/[A-Z]/g, (c) => String.fromCharCode(c.charC
 /** Removes characters with the Unicode White_Space property from both ends. */
 const trimWhiteSpace = (s) => String(s).replace(/^\p{White_Space}+|\p{White_Space}+$/gu, '');
 
-/** First two bytes of SHA-256(tag("floppynet/key/v3") || prefix || suite || key). */
-const keyChecksum = (prefix, body) => sha256(KEY_TAG, text.encode(prefix), body).subarray(0, 2);
+/** Short-form checksum: first two bytes of SHA-256(prefix || key). */
+const shortKeyChecksum = (prefix, key) => sha256(text.encode(prefix), key).subarray(0, 2);
+/** Long-form checksum: first two bytes of SHA-256(tag("floppynet/key/v3") || prefix || suite || key). */
+const longKeyChecksum = (prefix, body) => sha256(KEY_TAG, text.encode(prefix), body).subarray(0, 2);
 
-/** prefix + base32(suite || key || checksum). Key text has no length field: the suite gives the key's length. */
+/**
+ * Key text. Suite 1 uses the short form, prefix + base32(key || checksum) with checksum = SHA-256(prefix || key)[0..2],
+ * exactly as format version 2 wrote it, so keys already exchanged stay valid. Other suites use the long form,
+ * prefix + base32(suite || key || checksum) with checksum = SHA-256(tag("floppynet/key/v3") || prefix || suite || key)[0..2].
+ * Key text has no length field: the suite gives the key's length.
+ */
 function keyText(prefix, suite, key) {
+  if (suite === Format.suite1) return prefix + base32Encode(concat(key, shortKeyChecksum(prefix, key)));
   const body = concat(Uint8Array.of(suite), key);
-  return prefix + base32Encode(concat(body, keyChecksum(prefix, body)));
+  return prefix + base32Encode(concat(body, longKeyChecksum(prefix, body)));
 }
 
 /** Returns the base32 bytes after the prefix, or null if the text does not start with it or is not base32. */
@@ -308,17 +316,21 @@ function parseKeyText(prefix, str, what) {
   const { prefixed, decoded } = keyTextBytes(prefix, str);
   if (!prefixed) fail('BadKey', `A ${what} starts with "${prefix}".`);
   if (!decoded || decoded.length < 3) fail('BadKey', `That ${what} is the wrong length or has characters that don't belong.`);
+  const n = Format.suite1KeySize;
+  if (decoded.length === n + 2 && equal(decoded.subarray(n), shortKeyChecksum(prefix, decoded.subarray(0, n))))
+    return { suite: Format.suite1, key: decoded.slice(0, n) };
   const body = decoded.subarray(0, decoded.length - 2);
-  if (!equal(decoded.subarray(decoded.length - 2), keyChecksum(prefix, body)))
+  if (!equal(decoded.subarray(decoded.length - 2), longKeyChecksum(prefix, body)))
     fail('BadKey', `That ${what} has a typo in it: the checksum doesn't match.`);
   const suite = body[0];
-  if (suite === 0 || suite === 255) fail('BadKey', `That ${what} names suite ${suite}, which is reserved.`);
+  if (suite === 0 || suite === Format.suite1 || suite === 255)
+    fail('BadKey', `That ${what} names suite ${suite}, which is never written this way.`);
   if (!isSupportedSuite(suite)) throw notImplemented(suite);
   if (body.length - 1 !== Format.suite1KeySize) fail('BadKey', `That ${what} is the wrong length.`);
   return { suite, key: body.slice(1) };
 }
 
-/** The string people paste to each other: prefix, then base32 of the suite, the key and a two-byte checksum. */
+/** The string people paste to each other: prefix, then base32 of the key and a two-byte checksum (with the suite first, for suites other than 1). */
 export const publicKeyToString = (key) => keyText(Format.publicKeyPrefix, keySuite(key), keyBytes(key));
 
 /** Shortened form for display only. */
@@ -345,25 +357,6 @@ export class KeyPair {
   }
   static generate() { return new KeyPair(randomBytes(32)); }
   static fromSecretString(str) { return new KeyPair(parseKeyText(Format.secretKeyPrefix, str, 'secret key').key); }
-
-  /**
-   * Reads a secret key an app kept for its own user: key text of this version, or the version 2 form (prefix, then
-   * base32 of seed(32) and SHA-256(prefix || seed)[0..2]), which older apps wrote. The seed is the same either way.
-   * Returns { keyPair, old }: old says the text was the old form, so the caller can write it back as toSecretString().
-   * For keys an app kept, not for text a person pastes.
-   */
-  static parseKeptSecret(str) {
-    try {
-      return { keyPair: KeyPair.fromSecretString(str), old: false };
-    } catch (e) {
-      if (!(e instanceof FloppynetError) || e.code !== 'BadKey') throw e;
-      const prefix = Format.secretKeyPrefix;
-      const { decoded } = keyTextBytes(prefix, str);
-      if (!decoded || decoded.length !== 34
-        || !equal(decoded.subarray(32), sha256(text.encode(prefix), decoded.subarray(0, 32)).subarray(0, 2))) throw e;
-      return { keyPair: new KeyPair(decoded.slice(0, 32)), old: true };
-    }
-  }
 
   toSecretString() { return keyText(Format.secretKeyPrefix, this.suite, this.#seed); }
   toString() { return publicKeyToString(this.publicKey); }

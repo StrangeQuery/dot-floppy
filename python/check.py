@@ -77,11 +77,11 @@ def check_vectors(read_disk):
         expect(suite == k["suite"] == 1 and seed == seeds[name] and public.hex() == k["public"]
                and key.encoded.hex() == k["encoded"] and key.encoded[:3] == bytes([1, 32, 0])
                and read_disk.key_text(read_disk.SECRET_PREFIX, (suite, seed)) == k["secretText"]
-               and read_disk.key_text(read_disk.PUBLIC_PREFIX, key) == k["publicText"] and len(k["publicText"]) == 63
-               and len(k["secretText"]) == 70 and read_disk.parse_key_text(read_disk.PUBLIC_PREFIX, k["publicText"]) == (1, public)
+               and read_disk.key_text(read_disk.PUBLIC_PREFIX, key) == k["publicText"] and len(k["publicText"]) == 62
+               and len(k["secretText"]) == 69 and read_disk.parse_key_text(read_disk.PUBLIC_PREFIX, k["publicText"]) == (1, public)
                and nacl.bindings.crypto_sign_ed25519_sk_to_curve25519(secret).hex() == k["x25519Secret"]
                and nacl.bindings.crypto_sign_ed25519_pk_to_curve25519(public).hex() == k["x25519Public"],
-               f"{name}: suite 1, its encoding 01 2000 || key, its key text (63 and 70 characters) and its X25519 keys")
+               f"{name}: suite 1, its encoding 01 2000 || key, its key text (62 and 69 characters) and its X25519 keys")
 
     print("\n== The version 3 constants, against the vectors")
     stamp = vectors["stamp"]

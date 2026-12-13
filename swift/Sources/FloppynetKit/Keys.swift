@@ -91,25 +91,6 @@ public struct KeyPair: Sendable {
         try self.init(seed: seed)
     }
 
-    /// Reads a secret key an app kept for its own user: key text of this version, or the version 2 form (prefix, then
-    /// base32 of seed(32) and SHA-256(prefix || seed)[0..2]), which older apps wrote. The seed is the same either way.
-    /// `old` says the text was the old form, so the caller can write it back as `secretText`. For keys an app kept,
-    /// not for text a person pastes.
-    public static func parseKeptSecret(_ text: String) throws -> (key: KeyPair, old: Bool) {
-        do {
-            return (try KeyPair(secretText: text), false)
-        } catch let error as FloppynetError where error.code == .badKey {
-            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            let prefix = Format.secretKeyPrefix
-            guard trimmed.lowercased().hasPrefix(prefix),
-                  let decoded = Base32.decode(String(trimmed.dropFirst(prefix.count))), decoded.count == 34,
-                  Array(decoded[32...]) == Array(sha256(Array(prefix.utf8), Array(decoded[0..<32])).prefix(2)) else {
-                throw error
-            }
-            return (try KeyPair(seed: Array(decoded[0..<32])), true)
-        }
-    }
-
     public static func generate() -> KeyPair {
         // A seed whose public key is not of full order cannot happen in practice; loop for form's sake.
         while true {
@@ -159,18 +140,19 @@ public enum Suites {
     }
 }
 
-/// Key text: a prefix, then lowercase base32 without padding of suite(1) || key || checksum(2), where the checksum is
-/// the first two bytes of SHA-256(tag("floppynet/key/v3") || prefix || suite || key). Key text has no length field:
-/// the suite gives the key's length. The tag keeps version 2 key text, whose bytes would otherwise check out, from
-/// reading as a key of some suite.
+/// Key text. Suite 1 uses the short form, prefix + base32(key || checksum) with checksum = SHA-256(prefix || key)[0..2],
+/// exactly as format version 2 wrote it, so keys already exchanged stay valid. Other suites use the long form,
+/// prefix + base32(suite || key || checksum) with checksum = SHA-256(tag("floppynet/key/v3") || prefix || suite || key)[0..2].
+/// Key text has no length field: the suite gives the key's length.
 enum KeyText {
     static func format(_ prefix: String, _ suite: UInt8, _ key: [UInt8]) -> String {
+        if suite == Format.suite1 { return prefix + Base32.encode(key + shortChecksum(prefix, key)) }
         let body = [suite] + key
-        return prefix + Base32.encode(body + checksum(prefix, body))
+        return prefix + Base32.encode(body + longChecksum(prefix, body))
     }
 
-    /// Returns the suite and the key. Throws `.unsupported` for a well-formed text of a suite this reader does not
-    /// implement, `.badKey` for anything else that is wrong.
+    /// Returns the suite and the key. Throws `.unsupported` for a well-formed long-form text of a suite this reader
+    /// does not implement, `.badKey` for anything else that is wrong.
     static func parse(_ prefix: String, _ text: String, what: String) throws -> (suite: UInt8, key: [UInt8]) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.lowercased().hasPrefix(prefix) else {
@@ -179,18 +161,29 @@ enum KeyText {
         guard let decoded = Base32.decode(String(trimmed.dropFirst(prefix.count))), decoded.count >= 3 else {
             throw FloppynetError(.badKey, "That \(what) is the wrong length or has characters that don't belong.")
         }
+        let size1 = Format.suite1KeySize
+        if decoded.count == size1 + 2 {
+            let key = Array(decoded[0..<size1])
+            if Array(decoded[size1...]) == shortChecksum(prefix, key) { return (Format.suite1, key) }
+        }
         let body = Array(decoded[0..<decoded.count - 2])
-        guard Array(decoded[(decoded.count - 2)...]) == checksum(prefix, body) else {
+        guard Array(decoded[(decoded.count - 2)...]) == longChecksum(prefix, body) else {
             throw FloppynetError(.badKey, "That \(what) has a typo in it: the checksum doesn't match.")
         }
         let suite = body[0]
-        guard suite != 0, suite != 255 else { throw FloppynetError(.badKey, "That \(what) names suite \(suite), which is reserved.") }
+        guard suite != 0, suite != Format.suite1, suite != 255 else {
+            throw FloppynetError(.badKey, "That \(what) names suite \(suite), which is never written this way.")
+        }
         guard let size = Suites.keyTextSize(suite) else { throw Suites.notImplemented(suite) }
         guard body.count - 1 == size else { throw FloppynetError(.badKey, "That \(what) is the wrong length.") }
         return (suite, Array(body[1...]))
     }
 
-    private static func checksum(_ prefix: String, _ body: [UInt8]) -> [UInt8] {
+    private static func shortChecksum(_ prefix: String, _ key: [UInt8]) -> [UInt8] {
+        Array(sha256(Array(prefix.utf8), key).prefix(2))
+    }
+
+    private static func longChecksum(_ prefix: String, _ body: [UInt8]) -> [UInt8] {
         Array(sha256(Format.keyTextTag, Array(prefix.utf8), body).prefix(2))
     }
 }

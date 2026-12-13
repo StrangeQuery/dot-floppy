@@ -120,15 +120,26 @@ def suite_name(suite):
     return f"suite {suite}, which this reader does not implement"
 
 
-def key_checksum(prefix, body):
+def short_checksum(prefix, key):
+    """The suite 1 key text checksum, exactly version 2's: SHA-256(prefix || key)[0..2]."""
+    return sha256(prefix.encode("ascii"), key)[:2]
+
+
+def long_checksum(prefix, body):
+    """The checksum of long-form key text, over suite || key."""
     return sha256(KEY_TEXT_TAG, prefix.encode("ascii"), body)[:2]
 
 
 def key_text(prefix, key):
-    """prefix + base32(suite || key || checksum), lowercase, no padding. key is a Key or a seed's (suite, bytes)."""
+    """Key text (section 3.3), lowercase, no padding. key is a Key or a seed's (suite, bytes).
+    Suite 1 is the short form, prefix + base32(key || checksum); other suites the long form, prefix + base32(suite || key || checksum)."""
     suite, raw = key[0], key[1]
-    body = bytes([suite]) + raw
-    return prefix + base64.b32encode(body + key_checksum(prefix, body)).decode("ascii").lower().rstrip("=")
+    if suite == SUITE_1:
+        data = raw + short_checksum(prefix, raw)
+    else:
+        body = bytes([suite]) + raw
+        data = body + long_checksum(prefix, body)
+    return prefix + base64.b32encode(data).decode("ascii").lower().rstrip("=")
 
 
 # White space by the Unicode White_Space property (section 3.3), which str.strip() does not follow exactly.
@@ -161,15 +172,15 @@ def parse_key_text(prefix, text):
     need(text[:len(prefix)].translate(ASCII_LOWER) == prefix, f"expected a key starting with {prefix}")
     raw = base32_decode(text[len(prefix):])
     need(raw is not None and len(raw) >= 3, "key text has characters outside the alphabet or the wrong length")
+    if len(raw) == SUITE_1_KEY + 2 and raw[SUITE_1_KEY:] == short_checksum(prefix, raw[:SUITE_1_KEY]):
+        key = raw[:SUITE_1_KEY]
+        need(prefix != PUBLIC_PREFIX or valid_suite_1_key(key), "not a valid public key")
+        return SUITE_1, key
     body, checksum = raw[:-2], raw[-2:]
-    need(checksum == key_checksum(prefix, body), "key checksum mismatch")
-    suite, key = body[0], body[1:]
-    need(suite not in RESERVED, f"key text names suite {suite}, which is reserved")
-    if suite != SUITE_1:
-        raise Unsupported(f"key text of {suite_name(suite)}")
-    need(len(key) == SUITE_1_KEY, "key has the wrong length for suite 1")
-    need(prefix != PUBLIC_PREFIX or valid_suite_1_key(key), "not a valid public key")
-    return suite, key
+    need(checksum == long_checksum(prefix, body), "key checksum mismatch")
+    suite = body[0]
+    need(suite not in RESERVED and suite != SUITE_1, f"key text names suite {suite}, which is never written this way")
+    raise Unsupported(f"key text of {suite_name(suite)}")
 
 
 def verify(key, message, signature):
