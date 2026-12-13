@@ -18,7 +18,10 @@ public sealed record VerifyOptions
     /// <summary>For your own caddy: signatures and chain rules are still checked, stamps are not recomputed.</summary>
     public static readonly VerifyOptions Reload = new() { Stamps = StampCheck.None };
 
+    /// <summary>The least an envelope's stamp must cost to be accepted. Stamps further back are checked at what they state.</summary>
     public StampParams Stamp { get; init; } = StampParams.Standard;
+    /// <summary>The most a stamp may cost to check. An envelope's stamp above it is refused; one further back is not checked.</summary>
+    public StampParams StampCeiling { get; init; } = StampParams.Ceiling;
     public StampCheck Stamps { get; init; } = StampCheck.All;
     /// <summary>An implementation limit, not a format limit: refuse chains longer than this.</summary>
     public int MaxHops { get; init; } = 100_000;
@@ -132,10 +135,7 @@ public sealed class Disk
             throw new FloppynetException(DiskError.NotRecipient, "This disk is addressed to a different key.");
 
         // Cheapest checks first, so junk is rejected before anything is decrypted.
-        if (!hop.VerifySignature())
-            throw new FloppynetException(DiskError.BadSignature, "The sender's signature on the envelope is not valid.");
-        if (options.Stamps != StampCheck.None && !hop.VerifyStamp(options.Stamp))
-            throw new FloppynetException(DiskError.BadStamp, "The envelope is not stamped.");
+        CheckEnvelope(hop, options);
 
         var (disk, details) = envelope.OpenCarried(me, options.MaxHops);
         disk.AcceptHop(hop.WithDetails(details!), options);
@@ -154,16 +154,31 @@ public sealed class Disk
             ?? throw new FloppynetException(DiskError.WrongState, "This disk is not in transit.");
         if (envelope.IsSealed)
             throw new FloppynetException(DiskError.CannotOpen, "This disk is sealed. Only its recipient can open it.");
-        if (!hop.VerifySignature())
-            throw new FloppynetException(DiskError.BadSignature, "The sender's signature on the envelope is not valid.");
-        if (options.Stamps != StampCheck.None && !hop.VerifyStamp(options.Stamp))
-            throw new FloppynetException(DiskError.BadStamp, "The envelope is not stamped.");
+        CheckEnvelope(hop, options);
 
         var (disk, details) = envelope.OpenCarried(null, options.MaxHops);
         var full = hop.WithDetails(details!);
         var check = Disk.ParseState(disk.SerializeState(), options.MaxHops);
         check.AcceptHop(full, options); // verifies everything; discard the copy so Carried stays as the sender held it
         return (disk, full);
+    }
+
+    /// <summary>The envelope's signature, then its stamp: a kind this reader knows, costing at least the minimum and no more than the ceiling, and valid.</summary>
+    private static void CheckEnvelope(Hop hop, VerifyOptions options)
+    {
+        if (!hop.VerifySignature())
+            throw new FloppynetException(DiskError.BadSignature, "The sender's signature on the envelope is not valid.");
+        if (options.Stamps == StampCheck.None)
+            return;
+        if (!hop.Stamp.IsSupported)
+            hop.VerifyStamp(); // throws Unsupported
+        var stated = hop.Stamp.Params!;
+        if (!stated.Meets(options.Stamp))
+            throw new FloppynetException(DiskError.BadStamp, "The envelope's stamp costs less than this reader accepts.");
+        if (!stated.Within(options.StampCeiling))
+            throw new FloppynetException(DiskError.BadStamp, "The envelope's stamp would cost more to check than this reader allows.");
+        if (!hop.VerifyStamp())
+            throw new FloppynetException(DiskError.BadStamp, "The envelope is not stamped.");
     }
 
     private void AcceptHop(Hop hop, VerifyOptions options)
@@ -216,9 +231,10 @@ public sealed class Disk
             if (!hop.VerifySignature())
                 throw new FloppynetException(DiskError.BadSignature, $"The signature on hop {i + 1} is not valid.");
 
-            bool checkStamp = options.Stamps == StampCheck.All
-                || (options.Stamps == StampCheck.Latest && i == _chain.Count - 1);
-            if (checkStamp && !hop.VerifyStamp(options.Stamp))
+            bool checkStamp = (options.Stamps == StampCheck.All
+                    || (options.Stamps == StampCheck.Latest && i == _chain.Count - 1))
+                && (hop.Stamp.Params is null || hop.Stamp.Params.Within(options.StampCeiling));
+            if (checkStamp && !hop.VerifyStamp())
                 throw new FloppynetException(DiskError.BadStamp, $"Hop {i + 1} is not stamped.");
 
             holder = hop.To;
@@ -277,7 +293,8 @@ public sealed class Disk
     }
 
     // ---- state serialization ------------------------------------------------------
-    // genesis(120) hopCount(u32) hops(304 each: hop(176) details(128)) [details(128) in transit] label(307,328) volume
+    // genesis hopCount(u32) hops(each hop then its details(128)) [details(128) in transit] label volume.
+    // Every record says its own length through its keys, signatures and stamp.
 
     /// <summary>
     /// The state as a file carries it. <paramref name="transitDetails"/> are the details of the envelope's hop, written
@@ -285,30 +302,21 @@ public sealed class Disk
     /// </summary>
     internal byte[] SerializeState(HopDetails? transitDetails = null)
     {
-        var volume = Volume.Serialize();
-        var buffer = new byte[Format.GenesisSize + 4 + _chain.Count * Format.StoredHopSize
-            + (transitDetails is null ? 0 : Format.HopDetailsSize) + Format.LabelRecordSize + volume.Length];
-        int at = 0;
-        Genesis.Serialize().CopyTo(buffer, at);
-        at += Format.GenesisSize;
-        BinaryPrimitives.WriteUInt32LittleEndian(buffer.AsSpan(at), (uint)_chain.Count);
-        at += 4;
+        using var buffer = new MemoryStream();
+        Genesis.WriteTo(buffer);
+        Span<byte> count = stackalloc byte[4];
+        BinaryPrimitives.WriteUInt32LittleEndian(count, (uint)_chain.Count);
+        buffer.Write(count);
         foreach (var hop in _chain)
         {
-            hop.Serialize().CopyTo(buffer, at);
-            at += Format.HopSize;
-            hop.Details!.Serialize().CopyTo(buffer, at);
-            at += Format.HopDetailsSize;
+            hop.WriteTo(buffer);
+            buffer.Write(hop.Details!.Serialize());
         }
         if (transitDetails is not null)
-        {
-            transitDetails.Serialize().CopyTo(buffer, at);
-            at += Format.HopDetailsSize;
-        }
-        Label.Serialize().CopyTo(buffer, at);
-        at += Format.LabelRecordSize;
-        volume.CopyTo(buffer, at);
-        return buffer;
+            buffer.Write(transitDetails.Serialize());
+        Label.WriteTo(buffer);
+        buffer.Write(Volume.Serialize());
+        return buffer.ToArray();
     }
 
     /// <summary>Parses the state of a disk at rest.</summary>
@@ -324,55 +332,40 @@ public sealed class Disk
     }
 
     /// <summary>
-    /// Reads one disk state from a stream, never reading more than the format allows. A state in transit has the
-    /// envelope's hop's details after the hops; they are returned beside the disk.
+    /// Reads one disk state from a stream, never reading more than this reader's ceilings allow. A state in transit
+    /// has the envelope's hop's details after the hops; they are returned beside the disk.
     /// </summary>
     internal static (Disk Disk, HopDetails? Details) ReadState(Stream stream, int maxHops, bool inTransit)
     {
-        var genesisBytes = new byte[Format.GenesisSize];
-        ReadExactly(stream, genesisBytes);
-        var genesis = Genesis.Parse(genesisBytes);
+        var reader = new RecordReader(stream);
+        var genesis = Genesis.Read(reader);
 
-        var countBytes = new byte[4];
-        ReadExactly(stream, countBytes);
-        uint hopCount = BinaryPrimitives.ReadUInt32LittleEndian(countBytes);
+        reader.Begin();
+        uint hopCount = BinaryPrimitives.ReadUInt32LittleEndian(reader.Read(4));
         if (hopCount > (uint)maxHops)
             throw new FloppynetException(DiskError.Malformed, $"The disk claims {hopCount:N0} hops, more than this reader accepts.");
 
         var chain = new List<Hop>((int)Math.Min(hopCount, 1024));
-        var hopBytes = new byte[Format.HopSize];
-        var detailsBytes = new byte[Format.HopDetailsSize];
+        long chainStart = reader.Total;
         for (uint i = 0; i < hopCount; i++)
         {
-            ReadExactly(stream, hopBytes);
-            ReadExactly(stream, detailsBytes);
-            chain.Add(Hop.Parse(hopBytes).WithDetails(HopDetails.Parse(detailsBytes)));
+            var hop = Hop.Read(reader);
+            reader.Begin();
+            var details = HopDetails.Parse(reader.Read(Format.HopDetailsSize));
+            chain.Add(hop.WithDetails(details));
+            if (reader.Total - chainStart > Format.MaxChainBytes)
+                throw new FloppynetException(DiskError.Malformed, "The disk's history is larger than this reader accepts.");
         }
 
         HopDetails? transitDetails = null;
         if (inTransit)
         {
-            ReadExactly(stream, detailsBytes);
-            transitDetails = HopDetails.Parse(detailsBytes);
+            reader.Begin();
+            transitDetails = HopDetails.Parse(reader.Read(Format.HopDetailsSize));
         }
 
-        var labelBytes = new byte[Format.LabelRecordSize];
-        ReadExactly(stream, labelBytes);
-        var label = Label.Parse(labelBytes);
-
+        var label = Label.Read(reader);
         var volume = Volume.ReadFrom(stream);
         return (new Disk(genesis, chain, label, volume), transitDetails);
-    }
-
-    private static void ReadExactly(Stream stream, Span<byte> buffer)
-    {
-        int read = 0;
-        while (read < buffer.Length)
-        {
-            int n = stream.Read(buffer[read..]);
-            if (n == 0)
-                throw new FloppynetException(DiskError.Malformed, "The file ends before the disk does.");
-            read += n;
-        }
     }
 }

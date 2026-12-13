@@ -1,7 +1,7 @@
 namespace Floppynet;
 
 /// <summary>
-/// Constants of format version 2.
+/// Constants of format version 3.
 /// Everything that carries the name (magic bytes, extension, key prefixes, domain tags) is in this file.
 /// </summary>
 public static class Format
@@ -15,16 +15,18 @@ public static class Format
     /// <summary>PNG-style signature: a high bit, a name, and line endings that break if a channel mangles the file as text.</summary>
     public static ReadOnlySpan<byte> Magic => [0x89, 0x46, 0x4C, 0x50, 0x0D, 0x0A, 0x1A, 0x0A];
 
-    internal static ReadOnlySpan<byte> GenesisTag => "floppynet/genesis/v1\0"u8;
-    internal static ReadOnlySpan<byte> HopTag => "floppynet/hop/v2\0"u8;
-    internal static ReadOnlySpan<byte> DetailsTag => "floppynet/details/v2\0"u8;
-    internal static ReadOnlySpan<byte> LabelTag => "floppynet/label/v1\0"u8;
-    internal static ReadOnlySpan<byte> SealInfo => "floppynet/seal/v2"u8;
-    /// <summary>Argon2id salt for stamps. Exactly 16 bytes.</summary>
-    internal static ReadOnlySpan<byte> StampSalt => "floppynet-stamp2"u8;
+    internal static ReadOnlySpan<byte> KeyTextTag => "floppynet/key/v3\0"u8;
+    internal static ReadOnlySpan<byte> GenesisTag => "floppynet/genesis/v3\0"u8;
+    internal static ReadOnlySpan<byte> HopTag => "floppynet/hop/v3\0"u8;
+    internal static ReadOnlySpan<byte> DetailsTag => "floppynet/details/v3\0"u8;
+    internal static ReadOnlySpan<byte> LabelTag => "floppynet/label/v3\0"u8;
+    /// <summary>HKDF info for suite 1 sealing.</summary>
+    internal static ReadOnlySpan<byte> SealInfo => "floppynet/seal/v3"u8;
+    /// <summary>Argon2id salt for kind 1 stamps. Exactly 16 bytes.</summary>
+    internal static ReadOnlySpan<byte> StampSalt => "floppynet-stamp3"u8;
 
     // ---- container ------------------------------------------------------------
-    public const byte Version = 2;
+    public const byte Version = 3;
     /// <summary>magic(8) version(1) flags(1) reserved(2) payloadLength(4)</summary>
     public const int HeaderSize = 16;
     public const byte FlagInTransit = 0x01;
@@ -52,24 +54,26 @@ public static class Format
     public const int LabelEdgeFirstRow = LabelBackRows;
     public const int LabelFrontFirstRow = LabelBackRows + LabelEdgeRows;
     public const int LabelPixelBytes = LabelWidth * LabelHeight * 3;
-    /// <summary>pixels, setter key(32), set-at(32), signature(64)</summary>
-    public const int LabelRecordSize = LabelPixelBytes + 32 + 32 + 64;
 
-    // ---- records --------------------------------------------------------------
+    // ---- suites and records ---------------------------------------------------
+    // A key in a record is suite(1) length(u16) bytes; a signature is length(u16) bytes; a stamp is kind(1) length(u16)
+    // bytes. Every record says its own length through them.
+    /// <summary>Ed25519 signing, X25519 sealing with HKDF-SHA256 and ChaCha20-Poly1305.</summary>
+    public const byte Suite1 = 1;
+    /// <summary>Argon2id over the hop.</summary>
+    public const byte StampKind1 = 1;
     public const int HashSize = 32;
-    public const int KeySize = 32;
-    public const int SignatureSize = 64;
-    /// <summary>maker(32) random(16) time(8) signature(64)</summary>
-    public const int GenesisSize = 120;
-    /// <summary>from(32) to(32) commitment(32) time(8) nonce(8) signature(64)</summary>
-    public const int HopSize = 176;
-    /// <summary>Everything in a hop before the signature. This is what is signed and what is stamped.</summary>
-    public const int HopSignedSize = 112;
-    public const int HopCommitmentOffset = 64;
-    public const int HopTimeOffset = 96;
-    public const int HopNonceOffset = 104;
+    /// <summary>A suite 1 public key or seed.</summary>
+    public const int Suite1KeySize = 32;
+    public const int Suite1SignatureSize = 64;
+    /// <summary>memoryKiB(u32) passes(1) bits(1) nonce(8)</summary>
+    public const int StampKind1Size = 14;
     /// <summary>salt(32) prev(32) volumeHash(32) labelHash(32). The hop commits to them; they travel inside the payload.</summary>
     public const int HopDetailsSize = 128;
-    /// <summary>A hop as the state stores it: hop(176) followed by its details(128).</summary>
-    public const int StoredHopSize = HopSize + HopDetailsSize;
+
+    // ---- this reader's ceilings (not format limits) ---------------------------------
+    /// <summary>The longest key, signature or stamp this reader takes, whatever its suite or kind.</summary>
+    public const int MaxFieldBytes = 16_384;
+    /// <summary>The most bytes of hops, details included, this reader takes in one state.</summary>
+    public const long MaxChainBytes = 64L * 1024 * 1024;
 }

@@ -7,12 +7,12 @@ namespace Floppynet;
 /// The outer container. Every file is:
 ///
 ///   header(16)   magic(8) version(1) flags(1) reserved(2) payloadLength(u32)
-///   hop(176)     only when in transit
+///   hop          only when in transit; it says its own length
 ///   payload      payloadLength bytes, to the end of the file
 ///
 /// The payload is the disk's state, deflated; in transit the state ends its hops with the envelope's hop's details.
-/// When sealed it is that, encrypted to the hop's recipient: ephemeralKey(32) ciphertext tag(16), with the header and
-/// hop as associated data.
+/// When sealed it is that, sealed under the suite of the hop's recipient (suite 1: ephemeralKey(32) ciphertext tag(16)),
+/// with the header and hop as associated data.
 ///
 /// A sealed envelope shows a carrier the sender, the recipient, the claimed time, the stamp, the commitment and its
 /// size. Everything else, including the hop's details, the label and the earlier history, is inside.
@@ -53,23 +53,32 @@ public sealed class Envelope
             throw new FloppynetException(DiskError.Malformed, "A disk can only be sealed while in transit.");
 
         uint payloadLength = BinaryPrimitives.ReadUInt32LittleEndian(file[12..16]);
-        int bodyStart = Format.HeaderSize + (inTransit ? Format.HopSize : 0);
-        if (file.Length < bodyStart)
-            throw new FloppynetException(DiskError.Malformed, "The file is cut short.");
+        Hop? hop = null;
+        if (inTransit)
+        {
+            var stream = new MemoryStream(file[Format.HeaderSize..].ToArray(), writable: false);
+            hop = Floppynet.Hop.Read(new RecordReader(stream));
+        }
+        int bodyStart = Format.HeaderSize + (hop?.Length ?? 0);
         if ((long)file.Length - bodyStart != payloadLength)
             throw new FloppynetException(DiskError.Malformed,
                 file.Length - bodyStart < payloadLength ? "The file is cut short." : "The file has extra data at the end.");
 
-        Hop? hop = inTransit ? Floppynet.Hop.Parse(file.Slice(Format.HeaderSize, Format.HopSize)) : null;
         return new Envelope(file[..Format.HeaderSize].ToArray(), hop, isSealed, file[bodyStart..].ToArray());
     }
 
-    /// <summary>What a carrier can check without opening anything.</summary>
-    public (bool SignatureValid, bool StampValid) CheckOutside(StampParams? stamp = null)
+    /// <summary>
+    /// What a carrier can check without opening anything: the signature, and whether the stamp is valid and meets
+    /// <paramref name="minimum"/> (the recommended stamp by default).
+    /// </summary>
+    public (bool SignatureValid, bool StampValid) CheckOutside(StampParams? minimum = null)
     {
         if (Hop is null)
             throw new FloppynetException(DiskError.WrongState, "This disk is not in transit.");
-        return (Hop.VerifySignature(), Hop.VerifyStamp(stamp ?? StampParams.Standard));
+        var stated = Hop.Stamp.Params;
+        bool stamp = stated is not null && stated.Meets(minimum ?? StampParams.Standard)
+            && stated.Within(StampParams.Ceiling) && Hop.VerifyStamp();
+        return (Hop.VerifySignature(), stamp);
     }
 
     /// <summary>
@@ -131,25 +140,10 @@ public sealed class Envelope
 
         byte[] payload = isSealed ? Primitives.Seal(hop!.To, AssociatedData(header, hop), deflated) : deflated;
 
-        var file = new byte[Format.HeaderSize + (hop is not null ? Format.HopSize : 0) + payload.Length];
-        header.CopyTo(file, 0);
-        int at = Format.HeaderSize;
-        if (hop is not null)
-        {
-            hop.Serialize().CopyTo(file, at);
-            at += Format.HopSize;
-        }
-        payload.CopyTo(file, at);
-        return file;
+        return [.. header, .. hop?.Serialize() ?? [], .. payload];
     }
 
-    private static byte[] AssociatedData(byte[] header, Hop hop)
-    {
-        var data = new byte[Format.HeaderSize + Format.HopSize];
-        header.CopyTo(data, 0);
-        hop.Serialize().CopyTo(data, Format.HeaderSize);
-        return data;
-    }
+    private static byte[] AssociatedData(byte[] header, Hop hop) => [.. header, .. hop.Serialize()];
 }
 
 /// <summary>Reading and writing disks at rest: the copy in your own caddy.</summary>
@@ -201,8 +195,9 @@ public static class Forks
 
     /// <summary>
     /// True if the two hops with their details, on their own, prove a double hand-off: each hop matches its details,
-    /// the details have the same prev, the same key signed both, both signatures are valid, and the 176 bytes of the
-    /// hops differ. No other part of either chain is needed. A hop whose details are not known proves nothing.
+    /// the details have the same prev, the same key signed both, both signatures are valid, and the bytes of the
+    /// hops differ. No other part of either chain is needed. A hop whose details are not known, or whose signature
+    /// this reader cannot check, proves nothing.
     /// </summary>
     public static bool IsForkPair(Hop x, Hop y) =>
         !x.SameBytes(y)
@@ -210,6 +205,7 @@ public static class Forks
         && y.MatchesDetails
         && x.Details!.Prev.SequenceEqual(y.Details!.Prev)
         && x.From.Equals(y.From)
+        && x.From.IsSupported
         && x.VerifySignature()
         && y.VerifySignature();
 }

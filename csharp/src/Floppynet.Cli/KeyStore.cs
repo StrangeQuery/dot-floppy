@@ -60,7 +60,7 @@ internal abstract class SystemKeyStore(FileKeyStore leftover, string name) : Key
     {
         if (ReadStored() is { } secret) return secret;
         if (leftover.Read() is not { } old) return null;
-        var key = KeyPair.ParseSecret(old);
+        var key = KeyPair.ParseKeptSecret(old, out _);
         Write(key.ToSecretString());
         if (ReadStored() is not { } kept || !KeyPair.ParseSecret(kept).Public.Equals(key.Public))
             throw new IOException($"The key in {leftover.Path} could not be moved into {name}.");

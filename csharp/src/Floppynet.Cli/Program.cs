@@ -465,7 +465,7 @@ internal static class Cli
         var a = Args.Parse(args, flags: ["--open", "--keep"], values: ["--as", "--line"]);
         a.Expect(1);
         var me = a.Value("--as") is { } keyFile
-            ? File.Exists(keyFile) ? KeyPair.ParseSecret(File.ReadAllText(keyFile)) : throw new UserError($"{keyFile} does not exist.")
+            ? File.Exists(keyFile) ? KeyPair.ParseKeptSecret(File.ReadAllText(keyFile), out _) : throw new UserError($"{keyFile} does not exist.")
             : Home.Key();
         var file = ReadFile(a[0]);
         var hop = Envelope.Parse(file).Hop ?? throw new UserError("That disk is not in transit. There is nothing to reply to.");

@@ -95,8 +95,11 @@ internal static class Primitives
 
     public const int SealOverhead = 32 + 16;
 
+    /// <summary>Suite 1 sealing. Throws <see cref="DiskError.Unsupported"/> for a recipient of another suite.</summary>
     public static byte[] Seal(PublicKey recipient, ReadOnlySpan<byte> associatedData, ReadOnlySpan<byte> plaintext)
     {
+        if (recipient.Suite != Format.Suite1)
+            throw Suites.NotImplemented(recipient.Suite);
         var ephemeralSecret = RandomNumberGenerator.GetBytes(32);
         var ephemeralPublic = new byte[32];
         X25519.ScalarMultBase(ephemeralSecret, 0, ephemeralPublic, 0);

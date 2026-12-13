@@ -31,8 +31,8 @@ has() { grep -q -- "$1" <<<"$2" || die "expected \"$1\" in: $2"; }
 step "Three people make keys and trade them as plain text"
 for who in alice bob carol; do as "$who" keygen >/dev/null; done
 alice_key="$(as alice whoami)"; bob_key="$(as bob whoami)"; carol_key="$(as carol whoami)"
-[[ "$alice_key" == floppy:* && ${#alice_key} -eq 62 ]] || die "public key shape: $alice_key"
-ok "a public key is one 62-character line: ${alice_key:0:16}..."
+[[ "$alice_key" == floppy:* && ${#alice_key} -eq 63 ]] || die "public key shape: $alice_key"
+ok "a public key is one 63-character line: ${alice_key:0:16}..."
 must_fail "already have a key" alice keygen
 as alice contact add bob "$bob_key" >/dev/null
 as alice contact add carol "$carol_key" >/dev/null
@@ -106,7 +106,7 @@ must_fail "altered" bob receive tampered.floppy
 python3 - "$sent" "$work/bob/readdressed.floppy" <<'PY'
 import sys
 data = bytearray(open(sys.argv[1], 'rb').read())
-data[16 + 32] ^= 1   # the recipient field of the hop
+data[16 + 38] ^= 1   # the recipient key of the hop (after the 35-byte sender and its own suite and length)
 open(sys.argv[2], 'wb').write(data)
 PY
 if as bob receive readdressed.floppy >/dev/null 2>&1; then die "a re-addressed envelope was accepted"; fi
@@ -114,7 +114,7 @@ ok "refused: a changed recipient"
 python3 - "$sent" "$work/bob/recommitted.floppy" <<'PY'
 import sys
 data = bytearray(open(sys.argv[1], 'rb').read())
-data[16 + 64] ^= 1   # the commitment field of the hop
+data[16 + 70] ^= 1   # the commitment field of the hop
 open(sys.argv[2], 'wb').write(data)
 PY
 must_fail "signature" bob receive recommitted.floppy

@@ -6,24 +6,32 @@ namespace Floppynet;
 /// The protocol has a single label operation, "set". Scribbling on a label is, at this level, peeling it off and
 /// sticking on an edited copy, so a label is always attributed whole to the key that last set it.
 ///
-/// Record: pixels(307,200) setter(32) setAt(32) signature(64).
+/// Record: pixels(307,200) setter(key) setAt(32) signature; 307,333 bytes for a suite 1 setter.
 /// setAt is the chain tip the setter was holding the disk under: the disk ID if no hops yet, otherwise the hash of
 /// the hop that delivered the disk to the setter.
 /// </summary>
 public sealed class Label
 {
     private readonly byte[] _record;
+    private readonly int _setAtOffset;
     private byte[]? _hash;
 
     public PublicKey Setter { get; }
     public ReadOnlySpan<byte> Pixels => _record.AsSpan(0, Format.LabelPixelBytes);
-    public ReadOnlySpan<byte> SetAt => _record.AsSpan(Format.LabelPixelBytes + 32, 32);
-    private ReadOnlySpan<byte> Signature => _record.AsSpan(Format.LabelPixelBytes + 64, 64);
+    public ReadOnlySpan<byte> SetAt => _record.AsSpan(_setAtOffset, 32);
+    private ReadOnlySpan<byte> Signature => _record.AsSpan(_setAtOffset + 32 + 2);
 
     private Label(byte[] record)
     {
         _record = record;
-        Setter = new PublicKey(record.AsSpan(Format.LabelPixelBytes, 32));
+        var reader = new RecordReader(new MemoryStream(record, writable: false));
+        reader.Read(Format.LabelPixelBytes);
+        Setter = reader.ReadKey("The label's setter");
+        _setAtOffset = reader.Position;
+        reader.Read(32);
+        reader.ReadSignature(Setter);
+        if (reader.Position != record.Length)
+            throw new FloppynetException(DiskError.Malformed, "The label record has extra bytes after its signature.");
     }
 
     /// <summary>A blank white label.</summary>
@@ -39,46 +47,43 @@ public sealed class Label
         if (pixels.Length != Format.LabelPixelBytes)
             throw new FloppynetException(DiskError.BadLabel,
                 $"A label is {Format.LabelWidth}x{Format.LabelHeight} pixels of 24-bit RGB ({Format.LabelPixelBytes:N0} bytes).");
-        var record = new byte[Format.LabelRecordSize];
-        pixels.CopyTo(record);
-        setter.Public.Bytes.CopyTo(record.AsSpan(Format.LabelPixelBytes, 32));
-        setAt.CopyTo(record.AsSpan(Format.LabelPixelBytes + 32, 32));
-        setter.Sign(SignedMessage(diskId, setAt, pixels)).CopyTo(record, Format.LabelPixelBytes + 64);
-        return new Label(record);
+        var signature = setter.SignEncoded(SignedMessage(diskId, setter.Public, setAt, pixels));
+        return new Label([.. pixels, .. setter.Public.Encoded, .. setAt, .. signature]);
     }
 
+    internal static Label Read(RecordReader reader)
+    {
+        reader.Begin();
+        reader.Read(Format.LabelPixelBytes);
+        var setter = reader.ReadKey("The label's setter");
+        reader.Read(32);
+        reader.ReadSignature(setter);
+        return new Label(reader.Bytes);
+    }
+
+    /// <summary>Reads a label record that fills <paramref name="record"/> exactly.</summary>
     public static Label Parse(ReadOnlySpan<byte> record)
     {
-        if (record.Length != Format.LabelRecordSize)
-            throw new FloppynetException(DiskError.Malformed, "A label record is the wrong size.");
-        try
-        {
-            return new Label(record.ToArray());
-        }
-        catch (FloppynetException e) when (e.Error == DiskError.BadKey)
-        {
-            throw new FloppynetException(DiskError.Malformed, "The label names an invalid setter key.");
-        }
+        var stream = new MemoryStream(record.ToArray(), writable: false);
+        var label = Read(new RecordReader(stream));
+        if (stream.Position != stream.Length)
+            throw new FloppynetException(DiskError.Malformed, "The label record has extra bytes after its signature.");
+        return label;
     }
 
     public byte[] Serialize() => (byte[])_record.Clone();
+
+    internal void WriteTo(Stream stream) => stream.Write(_record);
 
     /// <summary>SHA-256 of the whole record. This is what each hop commits to.</summary>
     public byte[] Hash() => (byte[])HashSpan.ToArray();
 
     internal ReadOnlySpan<byte> HashSpan => _hash ??= Primitives.Sha256(_record);
 
+    /// <summary>Throws <see cref="DiskError.Unsupported"/> if the setter's suite is one this reader does not implement.</summary>
     public bool VerifySignature(ReadOnlySpan<byte> diskId) =>
-        Setter.Verify(SignedMessage(diskId, SetAt, Pixels), Signature);
+        Setter.Verify(SignedMessage(diskId, Setter, SetAt, Pixels), Signature);
 
-    private static byte[] SignedMessage(ReadOnlySpan<byte> diskId, ReadOnlySpan<byte> setAt, ReadOnlySpan<byte> pixels)
-    {
-        var tag = Format.LabelTag;
-        var message = new byte[tag.Length + 32 + 32 + 32];
-        tag.CopyTo(message);
-        diskId.CopyTo(message.AsSpan(tag.Length));
-        setAt.CopyTo(message.AsSpan(tag.Length + 32));
-        Primitives.Sha256(pixels).CopyTo(message, tag.Length + 64);
-        return message;
-    }
+    private static byte[] SignedMessage(ReadOnlySpan<byte> diskId, PublicKey setter, ReadOnlySpan<byte> setAt, ReadOnlySpan<byte> pixels) =>
+        [.. Format.LabelTag, .. diskId, .. setter.Encoded, .. setAt, .. Primitives.Sha256(pixels)];
 }

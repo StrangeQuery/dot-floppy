@@ -15,9 +15,10 @@ namespace Floppynet.Tests;
 internal static class Vectors
 {
     public const string About =
-        "Test vectors for the .floppy format, version 2 (spec/dot-floppy.txt). Every byte string is lowercase hex. Times are Unix seconds. " +
-        "The keys are fixed test keys whose seeds are public: never use them for anything else. Each disk file is " +
-        "described by what a reader must find in it; each file under 'invalid' must be refused, for the reason given.";
+        "Test vectors for the .floppy format, version 3 (spec/dot-floppy.txt). Every byte string is lowercase hex. Times are Unix seconds. " +
+        "The keys are fixed suite 1 test keys whose seeds are public: never use them for anything else. Keys in records are written " +
+        "as their whole encoding, suite(1) length(u16) bytes. Each disk file is described by what a reader must find in it; each file " +
+        "under 'unsupported' must be parsed and then refused as unsupported, and each under 'invalid' refused, for the reason given.";
 
     private static readonly DateTimeOffset Minted = DateTimeOffset.FromUnixTimeSeconds(1_796_000_000);
     private static readonly DateTimeOffset Written = DateTimeOffset.FromUnixTimeSeconds(1_796_000_600);
@@ -54,6 +55,7 @@ internal static class Vectors
         };
         var disks = new JsonArray();
         var invalid = new JsonArray();
+        var unsupported = new JsonArray();
 
         // 1. A new disk, as minted: a blank white label set by the maker.
         var disk = Disk.Mint(alice, now: Minted);
@@ -99,7 +101,7 @@ internal static class Vectors
         // Label rule 4 refuses it: hop 2 carried Bob's label, not this one.
         var aliceHolds = Disk.Receive(toAlice, alice);
         var state = aliceHolds.SerializeState();
-        disk.Label.Serialize().CopyTo(state, Format.GenesisSize + 4 + aliceHolds.Chain.Count * Format.StoredHopSize);
+        disk.Label.Serialize().CopyTo(state, Size.Genesis + 4 + aliceHolds.Chain.Count * Size.StoredHop);
         var putBack = Disk.ParseState(state, 100_000).Send(alice, bob.Public, new SendOptions { Sealed = false, Now = Sent.AddMinutes(20) });
 
         // 6. The sealed file in both wrappers.
@@ -131,7 +133,18 @@ internal static class Vectors
         Bad(folder, invalid, "bad-prev.floppy", Unchained(disk, alice, bob.Public), "bob",
             "the hop is validly signed and stamped and its details hash to its commitment, but their prev is 32 zero bytes, not the carried disk's tip");
 
+        // A disk whose chain holds a key of a suite no reader implements: refused as unsupported, not as malformed.
+        File.WriteAllBytes(Path.Combine(folder, "unknown-suite.floppy"), UnknownSuite(alice, bob));
+        unsupported.Add(new JsonObject
+        {
+            ["file"] = "unknown-suite.floppy",
+            ["load"] = true,
+            ["why"] = "alice handed it to a key of suite 254, which handed it to bob; the second hop's signature is by a key of a suite " +
+                "the reader does not implement. Suite 254 is used only here: its key is 32 bytes and its signature 64 bytes of no meaning.",
+        });
+
         json["disks"] = disks;
+        json["unsupported"] = unsupported;
         json["invalid"] = invalid;
         json["stamp"] = StampVector(open);
         json["badKeys"] = BadKeys();
@@ -146,16 +159,18 @@ internal static class Vectors
         X25519.ScalarMultBase(key.X25519Secret(), 0, x, 0);
         return new JsonObject
         {
+            ["suite"] = key.Suite,
             ["seed"] = Hex(SeedOf(key)),
             ["secretText"] = key.ToSecretString(),
             ["public"] = Hex(key.Public.Bytes),
+            ["encoded"] = Hex(key.Public.Encoded),
             ["publicText"] = key.Public.ToString(),
             ["x25519Secret"] = Hex(key.X25519Secret()),
             ["x25519Public"] = Hex(x),
         };
     }
 
-    private static byte[] SeedOf(KeyPair key) => KeyText.Decode(Format.SecretKeyPrefix, key.ToSecretString(), "secret key");
+    private static byte[] SeedOf(KeyPair key) => KeyText.Decode(Format.SecretKeyPrefix, key.ToSecretString(), "secret key").Key;
 
     private static JsonObject Describe(string file, string state, Disk disk)
     {
@@ -169,14 +184,14 @@ internal static class Vectors
             ["genesis"] = new JsonObject
             {
                 ["bytes"] = Hex(disk.Genesis.Serialize()),
-                ["maker"] = Hex(disk.Maker.Bytes),
+                ["maker"] = Hex(disk.Maker.Encoded),
                 ["time"] = disk.Genesis.Time,
             },
-            ["holder"] = Hex(disk.Holder.Bytes),
+            ["holder"] = Hex(disk.Holder.Encoded),
             ["hops"] = new JsonArray(disk.Chain.Select(h => (JsonNode)Hex(h.Hash())).ToArray()),
             ["label"] = new JsonObject
             {
-                ["setter"] = Hex(disk.Label.Setter.Bytes),
+                ["setter"] = Hex(disk.Label.Setter.Encoded),
                 ["setAt"] = Hex(disk.Label.SetAt),
                 ["pixelsSha256"] = Hex(SHA256.HashData(disk.Label.Pixels)),
                 ["recordSha256"] = Hex(disk.Label.Hash()),
@@ -210,14 +225,22 @@ internal static class Vectors
         described["hop"] = new JsonObject
         {
             ["bytes"] = Hex(hopBytes),
-            ["from"] = Hex(hop.From.Bytes),
-            ["to"] = Hex(hop.To.Bytes),
+            ["from"] = Hex(hop.From.Encoded),
+            ["to"] = Hex(hop.To.Encoded),
             ["commitment"] = Hex(hop.Commitment),
             ["time"] = hop.Time,
-            ["nonce"] = Hex(hopBytes.AsSpan(Format.HopNonceOffset, 8)),
+            ["stamp"] = new JsonObject
+            {
+                ["bytes"] = Hex(hopBytes.AsSpan(Size.HopStamp, Size.Stamp)),
+                ["kind"] = hop.Stamp.Kind,
+                ["memoryKiB"] = hop.Stamp.Params!.MemoryKiB,
+                ["passes"] = hop.Stamp.Params.Iterations,
+                ["bits"] = hop.Stamp.Params.DifficultyBits,
+                ["nonce"] = Hex(hopBytes.AsSpan(Size.HopNonce, 8)),
+            },
             ["hash"] = Hex(hop.Hash()),
-            ["signedMessage"] = Hex([.. Format.HopTag, .. hopBytes.AsSpan(0, Format.HopSignedSize)]),
-            ["stampHash"] = Hex(Stamp.Hash(hopBytes.AsSpan(0, Format.HopSignedSize), StampParams.Standard)),
+            ["signedMessage"] = Hex([.. Format.HopTag, .. hop.SignedBytes]),
+            ["stampHash"] = Hex(Stamp.Hash(hop.SignedBytes, StampParams.Standard)),
         };
         described["details"] = new JsonObject
         {
@@ -231,7 +254,7 @@ internal static class Vectors
         described["stateBytesSha256"] = Hex(SHA256.HashData(state));
         if (envelope.IsSealed)
         {
-            var payload = bytes.AsSpan(Format.HeaderSize + Format.HopSize).ToArray();
+            var payload = bytes.AsSpan(Format.HeaderSize + hop.Length).ToArray();
             var ephemeral = payload[..32];
             var recipientX = Primitives.X25519PublicFromEd25519(recipient.Public.Bytes);
             var shared = new byte[32];
@@ -248,7 +271,7 @@ internal static class Vectors
                 ["hkdfSalt"] = Hex(salt),
                 ["hkdfInfo"] = Hex(info),
                 ["key"] = Hex(key),
-                ["aad"] = Hex(bytes.AsSpan(0, Format.HeaderSize + Format.HopSize)),
+                ["aad"] = Hex(bytes.AsSpan(0, Format.HeaderSize + hop.Length)),
                 ["deflatedStateLength"] = payload.Length - 48,
             };
         }
@@ -259,19 +282,19 @@ internal static class Vectors
     private static byte[] Resigned(byte[] open, KeyPair from, bool flipSignature)
     {
         var file = (byte[])open.Clone();
-        var hop = file.AsSpan(Format.HeaderSize, Format.HopSize);
+        var hop = file.AsSpan(Format.HeaderSize, Size.Hop);
         if (flipSignature)
         {
-            hop[Format.HopSignedSize] ^= 0x01;
+            hop[Size.HopSigned + 2] ^= 0x01;
             return file;
         }
         ulong nonce = 0;
         do
         {
-            System.Buffers.Binary.BinaryPrimitives.WriteUInt64LittleEndian(hop.Slice(Format.HopNonceOffset, 8), nonce++);
-        } while (Stamp.Check(hop[..Format.HopSignedSize], StampParams.Standard));
-        byte[] message = [.. Format.HopTag, .. hop[..Format.HopSignedSize]];
-        from.Sign(message).CopyTo(hop[Format.HopSignedSize..]);
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt64LittleEndian(hop.Slice(Size.HopNonce, 8), nonce++);
+        } while (Stamp.Check(hop[..Size.HopSigned], StampParams.Standard));
+        byte[] message = [.. Format.HopTag, .. hop[..Size.HopSigned]];
+        from.Sign(message).CopyTo(hop[(Size.HopSigned + 2)..]);
         return file;
     }
 
@@ -293,6 +316,46 @@ internal static class Vectors
         return Envelope.Build(hop, disk.SerializeState(details), isSealed: false);
     }
 
+    /// <summary>
+    /// A disk at rest made by alice, handed to a suite 254 key, then by that key to bob. The second hop is stamped
+    /// properly, but its "signature" is 64 bytes of nothing, since suite 254 has no algorithms: no reader can check it.
+    /// </summary>
+    private static byte[] UnknownSuite(KeyPair alice, KeyPair bob)
+    {
+        var disk = Disk.Mint(alice, now: Minted);
+        disk.Volume.SetReadmeText("This disk passed through a key of suite 254.");
+        var stranger = new PublicKey(254, SHA256.HashData("floppynet test key suite 254"u8));
+        var volumeHash = disk.Volume.Hash();
+        var labelHash = disk.Label.Hash();
+
+        var first = HopDetails.Create(disk.Id, volumeHash, labelHash);
+        var hop1 = Hop.Create(alice, stranger, first, Sent, StampParams.Standard, default, null).WithDetails(first);
+
+        var second = HopDetails.Create(hop1.Hash(), volumeHash, labelHash);
+        var signed = new MemoryStream();
+        signed.Write(stranger.Encoded);
+        signed.Write(bob.Public.Encoded);
+        signed.Write(second.Commitment());
+        signed.Write(BitConverter.GetBytes(Sent.AddMinutes(5).ToUnixTimeSeconds()));
+        signed.Write(StampValue.Kind1Template(StampParams.Standard));
+        var hopBytes = signed.ToArray();
+        Stamp.Mine(hopBytes, StampParams.Standard);
+        byte[] nothing = [0x40, 0x00, .. SHA256.HashData("suite 254 signature, part 1"u8), .. SHA256.HashData("suite 254 signature, part 2"u8)];
+        var hop2 = Hop.Parse([.. hopBytes, .. nothing]).WithDetails(second);
+
+        using var state = new MemoryStream();
+        state.Write(disk.Genesis.Serialize());
+        state.Write(BitConverter.GetBytes(2u));
+        foreach (var hop in new[] { hop1, hop2 })
+        {
+            state.Write(hop.Serialize());
+            state.Write(hop.Details!.Serialize());
+        }
+        state.Write(disk.Label.Serialize());
+        state.Write(disk.Volume.Serialize());
+        return Envelope.Build(null, state.ToArray(), isSealed: false);
+    }
+
     private static void Bad(string folder, JsonArray invalid, string file, byte[]? bytes, string receiveAs, string why)
     {
         if (bytes is not null) File.WriteAllBytes(Path.Combine(folder, file), bytes);
@@ -301,13 +364,13 @@ internal static class Vectors
 
     private static JsonObject StampVector(byte[] open)
     {
-        var signed = Envelope.Parse(open).Hop!.Serialize().AsSpan(0, Format.HopSignedSize);
+        var signed = Envelope.Parse(open).Hop!.SignedBytes;
         var hash = Stamp.Hash(signed, StampParams.Standard);
         return new JsonObject
         {
-            ["about"] = "Argon2id version 0x13, memory 32768 KiB, 1 pass, 1 lane, 32-byte output, no secret and no associated data.",
+            ["about"] = "A kind 1 stamp: Argon2id version 0x13, memory 32768 KiB, 1 pass, 1 lane, 32-byte output, no secret and no associated data.",
             ["password"] = Hex(signed),
-            ["salt"] = Hex("floppynet-stamp2"u8),
+            ["salt"] = Hex("floppynet-stamp3"u8),
             ["hash"] = Hex(hash),
             ["leadingZeroBits"] = Stamp.LeadingZeroBits(hash),
         };
@@ -316,7 +379,7 @@ internal static class Vectors
     private static JsonArray BadKeys()
     {
         // Key text for 32 bytes that are not a usable key: the checksum is right, so only the point check refuses them.
-        static string Text(byte[] key) => KeyText.Encode(Format.PublicKeyPrefix, key);
+        static string Text(byte[] key, byte suite = 1) => KeyText.Encode(Format.PublicKeyPrefix, suite, key);
         var identity = new byte[32];
         identity[0] = 1;                                       // y = 1: the neutral point, order 1
         var orderTwo = new byte[32];
@@ -327,9 +390,16 @@ internal static class Vectors
         notOnCurve[0] = 2;                                     // y = 2 has no x
         var goodText = TestKey("alice").Public.ToString();
         var badChecksum = goodText[..^1] + (goodText[^1] == 'a' ? 'b' : 'a');
-        // U+212A KELVIN SIGN in place of a k: only ASCII letters fold, so this is outside the alphabet.
-        int k = goodText.IndexOf('k', Format.PublicKeyPrefix.Length);
-        var kelvin = goodText[..k] + '\u212A' + goodText[(k + 1)..];
+        // U+212A KELVIN SIGN in place of a k: only ASCII letters fold, so this is outside the alphabet. The first test key
+        // whose text has a k is used.
+        var withK = Enumerable.Range(0, 100).Select(i => TestKey(i == 0 ? "alice" : $"kelvin {i}").Public.ToString())
+            .First(t => t.IndexOf('k', Format.PublicKeyPrefix.Length) > 0);
+        int k = withK.IndexOf('k', Format.PublicKeyPrefix.Length);
+        var kelvin = withK[..k] + '\u212A' + withK[(k + 1)..];
+        // The same key as version 2 wrote it: no suite byte, and a checksum without the key text tag.
+        var alice = TestKey("alice").Public.Bytes.ToArray();
+        var oldChecksum = SHA256.HashData([.. Encoding.ASCII.GetBytes(Format.PublicKeyPrefix), .. alice]).AsSpan(0, 2).ToArray();
+        var version2 = Format.PublicKeyPrefix + Base32.Encode([.. alice, .. oldChecksum]);
         return
         [
             new JsonObject { ["text"] = Text(identity), ["why"] = "the neutral point (small order)" },
@@ -337,6 +407,9 @@ internal static class Vectors
             new JsonObject { ["text"] = Text(notOnCurve), ["why"] = "not a point on the curve" },
             new JsonObject { ["text"] = badChecksum, ["why"] = "the checksum does not match" },
             new JsonObject { ["text"] = kelvin, ["why"] = "a Kelvin sign (U+212A) where a k belongs; only ASCII letters fold" },
+            new JsonObject { ["text"] = Text(alice, 0), ["why"] = "suite 0, which is reserved" },
+            new JsonObject { ["text"] = version2, ["why"] = "version 2 key text: no suite byte, and its checksum does not match" },
+            new JsonObject { ["text"] = Text(alice, 254), ["why"] = "a well-formed key of suite 254, which no reader implements", ["unsupported"] = true },
         ];
     }
 
@@ -385,6 +458,7 @@ internal static class Vectors
         {
             var key = KeyPair.ParseSecret((string)node!["secretText"]!);
             Check.Equal((string)node["publicText"]!, key.Public.ToString(), $"{name}'s public key");
+            Check.Equal((string)node["encoded"]!, Hex(key.Public.Encoded), $"{name}'s key encoding");
             Check.Equal((string)node["x25519Secret"]!, Hex(key.X25519Secret()), $"{name}'s X25519 secret");
             Check.Equal((string)node["x25519Public"]!, Hex(Primitives.X25519PublicFromEd25519(key.Public.Bytes)), $"{name}'s X25519 public key");
             keys[name] = key;
@@ -408,16 +482,17 @@ internal static class Vectors
                 var hopNode = node["hop"]!;
                 var hopBytes = hop.Serialize();
                 Check.Equal((string)node["header"]!, Hex(bytes.AsSpan(0, Format.HeaderSize)), $"{file} header");
-                Check.Equal((string)hopNode["bytes"]!, Hex(bytes.AsSpan(Format.HeaderSize, Format.HopSize)), $"{file} hop bytes");
-                Check.Equal((string)hopNode["from"]!, Hex(hop.From.Bytes), $"{file} hop from");
-                Check.Equal((string)hopNode["to"]!, Hex(hop.To.Bytes), $"{file} hop to");
+                Check.Equal((string)hopNode["bytes"]!, Hex(bytes.AsSpan(Format.HeaderSize, hop.Length)), $"{file} hop bytes");
+                Check.Equal((string)hopNode["from"]!, Hex(hop.From.Encoded), $"{file} hop from");
+                Check.Equal((string)hopNode["to"]!, Hex(hop.To.Encoded), $"{file} hop to");
                 Check.Equal((string)hopNode["commitment"]!, Hex(hop.Commitment), $"{file} hop commitment");
                 Check.Equal((long)hopNode["time"]!, hop.Time, $"{file} hop time");
-                Check.Equal((string)hopNode["nonce"]!, Hex(hopBytes.AsSpan(Format.HopNonceOffset, 8)), $"{file} hop nonce");
+                Check.Equal((string)hopNode["stamp"]!["nonce"]!, Hex(hopBytes.AsSpan(Size.HopNonce, 8)), $"{file} hop nonce");
+                Check.Equal((int)hopNode["stamp"]!["memoryKiB"]!, hop.Stamp.Params!.MemoryKiB, $"{file} stamp memory");
                 Check.Equal((string)hopNode["hash"]!, Hex(hop.Hash()), $"{file} hop hash");
-                Check.Equal((string)hopNode["signedMessage"]!, Hex([.. Format.HopTag, .. hopBytes.AsSpan(0, Format.HopSignedSize)]), $"{file} signed message");
+                Check.Equal((string)hopNode["signedMessage"]!, Hex([.. Format.HopTag, .. hop.SignedBytes]), $"{file} signed message");
                 Check.True(hop.From.Verify(FromHex((string)hopNode["signedMessage"]!), hop.Signature), $"{file} signature over the signed message");
-                Check.Equal((string)hopNode["stampHash"]!, Hex(Stamp.Hash(hopBytes.AsSpan(0, Format.HopSignedSize), StampParams.Standard)), $"{file} stamp");
+                Check.Equal((string)hopNode["stampHash"]!, Hex(Stamp.Hash(hop.SignedBytes, StampParams.Standard)), $"{file} stamp");
 
                 // The details are inside the payload: open it as the recipient and compare them field by field.
                 var (carried, details) = envelope.OpenCarried(recipient, 100_000);
@@ -427,22 +502,22 @@ internal static class Vectors
                 Check.Equal((string)detailsNode["prev"]!, Hex(details.Prev), $"{file} details prev");
                 Check.Equal((string)detailsNode["volumeHash"]!, Hex(details.VolumeHash), $"{file} details volumeHash");
                 Check.Equal((string)detailsNode["labelHash"]!, Hex(details.LabelHash), $"{file} details labelHash");
-                Check.Equal(Hex(hop.Commitment), Hex(SHA256.HashData([.. "floppynet/details/v2\0"u8, .. FromHex((string)detailsNode["bytes"]!)])), $"{file} commitment is the hash of the details");
+                Check.Equal(Hex(hop.Commitment), Hex(SHA256.HashData([.. "floppynet/details/v3\0"u8, .. FromHex((string)detailsNode["bytes"]!)])), $"{file} commitment is the hash of the details");
                 Check.Equal(Hex(carried.Tip), (string)detailsNode["prev"]!, $"{file} prev is the carried tip");
                 Check.Equal((string)node["stateBytesSha256"]!, Hex(SHA256.HashData(carried.SerializeState(details))), $"{file} state");
 
                 if (node["seal"] is { } seal)
                 {
-                    Check.Equal((string)seal["aad"]!, Hex(bytes.AsSpan(0, Format.HeaderSize + Format.HopSize)), $"{file} associated data");
-                    Check.Equal((string)seal["hkdfInfo"]!, Hex("floppynet/seal/v2"u8), $"{file} HKDF info");
-                    var ephemeral = bytes.AsSpan(Format.HeaderSize + Format.HopSize, 32).ToArray();
+                    Check.Equal((string)seal["aad"]!, Hex(bytes.AsSpan(0, Format.HeaderSize + hop.Length)), $"{file} associated data");
+                    Check.Equal((string)seal["hkdfInfo"]!, Hex("floppynet/seal/v3"u8), $"{file} HKDF info");
+                    var ephemeral = bytes.AsSpan(Format.HeaderSize + hop.Length, 32).ToArray();
                     var sealer = keys[(string)seal["openWith"]!];
                     var shared = new byte[32];
                     X25519.CalculateAgreement(sealer.X25519Secret(), 0, ephemeral, 0, shared, 0);
                     Check.Equal((string)seal["ephemeralPublic"]!, Hex(ephemeral), $"{file} ephemeral key");
                     Check.Equal((string)seal["shared"]!, Hex(shared), $"{file} shared secret");
                     var salt = FromHex((string)seal["hkdfSalt"]!);
-                    Check.Equal((string)seal["key"]!, Hex(HKDF.DeriveKey(HashAlgorithmName.SHA256, shared, 32, salt, "floppynet/seal/v2"u8.ToArray())), $"{file} seal key");
+                    Check.Equal((string)seal["key"]!, Hex(HKDF.DeriveKey(HashAlgorithmName.SHA256, shared, 32, salt, "floppynet/seal/v3"u8.ToArray())), $"{file} seal key");
                 }
 
                 var received = Disk.Receive(bytes, recipient);
@@ -460,12 +535,20 @@ internal static class Vectors
                 disk = DiskFile.Load(bytes);
             }
             Check.Equal((string)node["diskId"]!, disk.IdHex, $"{file} disk ID");
-            Check.Equal((string)node["holder"]!, Hex(disk.Holder.Bytes), $"{file} holder");
+            Check.Equal((string)node["holder"]!, Hex(disk.Holder.Encoded), $"{file} holder");
             Check.Equal((string)node["label"]!["recordSha256"]!, Hex(disk.Label.Hash()), $"{file} label");
             Check.Equal((string)node["volume"]!["sha256"]!, Hex(disk.Volume.Hash()), $"{file} volume");
             Check.Equal((string)node["volume"]!["plainText"]!, disk.Volume.ReadmeText, $"{file} README");
             Check.Equal(string.Join(",", node["hops"]!.AsArray().Select(h => (string)h!)),
                 string.Join(",", disk.Chain.Select(h => Hex(h.Hash()))), $"{file} hops");
+        }
+
+        foreach (var node in json["unsupported"]!.AsArray())
+        {
+            var file = (string)node!["file"]!;
+            var bytes = File.ReadAllBytes(Path.Combine(folder, file));
+            Envelope.Parse(bytes);
+            Check.Throws(DiskError.Unsupported, () => DiskFile.Load(bytes));
         }
 
         foreach (var node in json["invalid"]!.AsArray())
@@ -494,7 +577,10 @@ internal static class Vectors
         Check.Equal((string)stamp["hash"]!, Hex(Stamp.Hash(FromHex((string)stamp["password"]!), StampParams.Standard)), "stamp vector");
 
         foreach (var node in json["badKeys"]!.AsArray())
-            Check.True(!PublicKey.TryParse((string)node!["text"]!, out _), $"bad key refused: {(string)node["why"]!}");
+        {
+            var text = (string)node!["text"]!;
+            Check.Throws((bool?)node["unsupported"] == true ? DiskError.Unsupported : DiskError.BadKey, () => PublicKey.Parse(text));
+        }
 
         foreach (var node in json["badSignatures"]!.AsArray())
         {

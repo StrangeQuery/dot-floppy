@@ -44,13 +44,13 @@ Check.Section("Format constants");
 
 Check.Run("record sizes match the sketch", () =>
 {
-    Check.Equal(120, Format.GenesisSize);
-    Check.Equal(2, Format.Version);
-    Check.Equal(176, Format.HopSize);
-    Check.Equal(112, Format.HopSignedSize);
+    Check.Equal(125, Size.Genesis);
+    Check.Equal(3, Format.Version);
+    Check.Equal(193, Size.Hop);
+    Check.Equal(127, Size.HopSigned);
     Check.Equal(128, Format.HopDetailsSize);
-    Check.Equal(304, Format.StoredHopSize);
-    Check.Equal(104, Format.HopNonceOffset);
+    Check.Equal(321, Size.StoredHop);
+    Check.Equal(119, Size.HopNonce);
     Check.Equal(1_474_560, Format.ContentCapBytes);
     Check.Equal(224, Format.MaxEntries);
     Check.Equal(255, Format.MaxNameBytes);
@@ -63,7 +63,7 @@ Check.Run("label is 320x320 in three bands that add up", () =>
     Check.Equal(15, Format.LabelEdgeRows);
     Check.Equal(58, Format.LabelBackRows);
     Check.Equal(307_200, Format.LabelPixelBytes);
-    Check.Equal(307_328, Format.LabelRecordSize);
+    Check.Equal(307_333, Size.Label);
     Check.Equal(73, Format.LabelFrontFirstRow);
 });
 
@@ -89,7 +89,7 @@ Check.Run("public key string round-trips and is one line of text", () =>
 {
     var text = alice.Public.ToString();
     Check.True(text.StartsWith("floppy:"), "prefix");
-    Check.Equal(62, text.Length, "length");
+    Check.Equal(63, text.Length, "length");
     Check.True(PublicKey.Parse(text).Equals(alice.Public), "round trip");
     Check.True(PublicKey.Parse("  " + text.ToUpperInvariant().Replace("FLOPPY:", "floppy:") + "\n").Equals(alice.Public), "case and whitespace tolerated");
 });
@@ -426,8 +426,8 @@ Check.Run("leading zero bits are counted from the first byte", () =>
 Check.Run("a mined stamp checks out; a different nonce almost never does", () =>
 {
     var hard = new StampParams(64, 1, 10);
-    var body = new byte[Format.HopSignedSize];
-    Random.Shared.NextBytes(body.AsSpan(0, Format.HopNonceOffset));
+    var body = new byte[Size.HopSigned];
+    Random.Shared.NextBytes(body.AsSpan(0, Size.HopNonce));
     long tries = 0;
     Stamp.Mine(body, hard, default, new Counter(n => tries = n));
     Check.True(Stamp.Check(body, hard), "mined stamp");
@@ -436,7 +436,7 @@ Check.Run("a mined stamp checks out; a different nonce almost never does", () =>
     for (int i = 0; i < 64; i++)
     {
         var other = (byte[])body.Clone();
-        other[Format.HopNonceOffset] ^= (byte)(i + 1);
+        other[Size.HopNonce] ^= (byte)(i + 1);
         if (Stamp.Check(other, hard)) stillValid++;
     }
     Check.True(stillValid <= 2, $"other nonces should fail at 10 bits ({stillValid} of 64 passed)");
@@ -610,30 +610,70 @@ Check.Run("state is checked: a disk at rest cannot be received, one in transit c
 // =============================================================================
 Check.Section("Stamps on the wire");
 
-Check.Run("an unstamped disk is refused before it is opened", () =>
+// A hop that states a stamp it did not pay for: its nonce does not meet the stated bits. Properly signed.
+Hop Unpaid(KeyPair from, PublicKey to, HopDetails details, StampParams stated)
+{
+    byte[] signed = [.. from.Public.Encoded, .. to.Encoded, .. details.Commitment(),
+        .. BitConverter.GetBytes(t0.ToUnixTimeSeconds()), .. StampValue.Kind1Template(stated)];
+    ulong nonce = 0;
+    do BitConverter.GetBytes(nonce++).CopyTo(signed, signed.Length - 8);
+    while (Stamp.Check(signed, stated));
+    return Hop.Parse([.. signed, .. from.SignEncoded([.. Format.HopTag, .. signed])]).WithDetails(details);
+}
+
+Check.Run("a stamp below the recipient's minimum is refused before it is opened", () =>
 {
     var strict = new StampParams(64, 1, 12);
     var free = new SendOptions { Stamp = new StampParams(64, 1, 0) };
-    byte[] file;
-    do
-    {
-        file = Disk.Mint(alice, now: t0).Send(alice, bob.Public, free);
-    } while (Envelope.Parse(file).Hop!.VerifyStamp(strict)); // one time in 4,096 it would pass by luck
+    var file = Disk.Mint(alice, now: t0).Send(alice, bob.Public, free);
+    Check.True(Envelope.Parse(file).Hop!.VerifyStamp(), "valid at the 0 bits it states");
     Check.Throws(DiskError.BadStamp, () => Disk.Receive(file, bob, new VerifyOptions { Stamp = strict }));
     Check.True(!Envelope.Parse(file).CheckOutside(strict).StampValid, "carrier sees it too");
     Disk.Receive(file, bob, new VerifyOptions { Stamp = strict, Stamps = StampCheck.None });
 });
 
+Check.Run("a stamp that claims more work than it did is refused", () =>
+{
+    var disk = Disk.Mint(alice, now: t0);
+    var details = HopDetails.Create(disk.Tip, disk.Volume.Hash(), disk.Label.HashSpan);
+    var file = Envelope.Build(Unpaid(alice, bob.Public, details, new StampParams(64, 1, 12)), disk.SerializeState(details), true);
+    Check.Throws(DiskError.BadStamp, () => Disk.Receive(file, bob, verify));
+});
+
+Check.Run("a stamp above the ceiling is refused without being computed", () =>
+{
+    var file = Disk.Mint(alice, now: t0).Send(alice, bob.Public, new SendOptions { Stamp = new StampParams(64, 2, 2) });
+    Check.Throws(DiskError.BadStamp, () => Disk.Receive(file, bob, verify with { StampCeiling = new StampParams(64, 1, 255) }));
+    Disk.Receive(file, bob, verify);
+});
+
+Check.Run("the stamp's parameters are signed: lowering one breaks the signature", () =>
+{
+    var file = Disk.Mint(alice, now: t0).Send(alice, bob.Public, Sending());
+    file[Format.HeaderSize + Size.HopStamp + 8] ^= 1; // bits
+    Check.Throws(DiskError.BadSignature, () => Disk.Receive(file, bob, verify));
+});
+
+Check.Run("a stamp of a kind this reader doesn't know is unsupported, not malformed", () =>
+{
+    var disk = Disk.Mint(alice, now: t0);
+    var details = HopDetails.Create(disk.Tip, disk.Volume.Hash(), disk.Label.HashSpan);
+    byte[] signed = [.. alice.Public.Encoded, .. bob.Public.Encoded, .. details.Commitment(),
+        .. BitConverter.GetBytes(t0.ToUnixTimeSeconds()), 7, 4, 0, 1, 2, 3, 4];
+    var hop = Hop.Parse([.. signed, .. alice.SignEncoded([.. Format.HopTag, .. signed])]);
+    Check.Equal(7, hop.Stamp.Kind);
+    var file = Envelope.Build(hop, disk.SerializeState(details), true);
+    Check.Throws(DiskError.Unsupported, () => Disk.Receive(file, bob, verify));
+    Check.Throws(DiskError.Malformed, () => Hop.Parse([.. signed[..^7], 0, 4, 0, 1, 2, 3, 4, .. alice.SignEncoded([0])]));
+});
+
 Check.Run("history stamps are checked when asked, skipped when not", () =>
 {
     var strict = new StampParams(64, 1, 12);
-    var free = new SendOptions { Stamp = new StampParams(64, 1, 0) };
-    Disk atBob;
-    do
-    {
-        atBob = Disk.Receive(Disk.Mint(alice, now: t0).Send(alice, bob.Public, free), bob,
-            new VerifyOptions { Stamps = StampCheck.None });
-    } while (atBob.Chain[0].VerifyStamp(strict));
+    var disk = Disk.Mint(alice, now: t0);
+    var details = HopDetails.Create(disk.Tip, disk.Volume.Hash(), disk.Label.HashSpan);
+    var unpaid = Envelope.Build(Unpaid(alice, bob.Public, details, strict), disk.SerializeState(details), true);
+    var atBob = Disk.Receive(unpaid, bob, new VerifyOptions { Stamps = StampCheck.None });
     // bob pays properly for the second hop; the first hop in the history is still unpaid
     var toCarol = atBob.Send(bob, carol.Public, new SendOptions { Stamp = strict });
     Disk.Receive(toCarol, carol, new VerifyOptions { Stamp = strict, Stamps = StampCheck.Latest });
@@ -663,7 +703,7 @@ Check.Run("every single-byte change to a sealed file is rejected", () =>
 {
     FirstTrip(out var toBob);
     int tested = 0;
-    for (int i = 0; i < toBob.Length; i += i < Format.HeaderSize + Format.HopSize + 40 ? 1 : 7)
+    for (int i = 0; i < toBob.Length; i += i < Format.HeaderSize + Size.Hop + 40 ? 1 : 7)
     {
         var copy = (byte[])toBob.Clone();
         copy[i] ^= 0x01;
@@ -720,7 +760,7 @@ Check.Run("truncated, padded and garbage files are rejected cleanly", () =>
         {
             Format.Magic.CopyTo(junk); // get past the signature so the parser is exercised
             junk[8] = Format.Version; junk[9] = (byte)(i % 4); junk[10] = 0; junk[11] = 0;
-            BitConverter.GetBytes((uint)(junk.Length - 16 - ((i % 4 & 1) != 0 ? Format.HopSize : 0))).CopyTo(junk, 12);
+            BitConverter.GetBytes((uint)(junk.Length - 16 - ((i % 4 & 1) != 0 ? Size.Hop : 0))).CopyTo(junk, 12);
         }
         Check.Rejects(() => Disk.Receive(junk, bob, verify), $"junk {i}");
         Check.Rejects(() => DiskFile.Load(junk, verify), $"junk {i} at rest");
@@ -734,7 +774,9 @@ Check.Run("header: wrong magic, future version and undefined flags", () =>
     copy[1] = (byte)'X';
     Check.Throws(DiskError.Malformed, () => Envelope.Parse(copy));
     copy = (byte[])toBob.Clone();
-    copy[8] = 3;
+    copy[8] = 4;
+    Check.Throws(DiskError.UnsupportedVersion, () => Envelope.Parse(copy));
+    copy[8] = 2;
     Check.Throws(DiskError.UnsupportedVersion, () => Envelope.Parse(copy));
     copy[8] = 0;
     Check.Throws(DiskError.UnsupportedVersion, () => Envelope.Parse(copy));
@@ -753,7 +795,7 @@ Check.Run("an envelope cannot be moved onto a different disk", () =>
 {
     FirstTrip(out var one);
     FirstTrip(out var two);
-    int head = Format.HeaderSize + Format.HopSize;
+    int head = Format.HeaderSize + Size.Hop;
     var swappedSealed = one.Take(head).Concat(two.Skip(head)).ToArray();
     BitConverter.GetBytes((uint)(two.Length - head)).CopyTo(swappedSealed, 12);
     Check.Rejects(() => Disk.Receive(swappedSealed, bob, verify), "sealed");
@@ -777,7 +819,7 @@ Check.Run("contents or label swapped in transit are caught by the hop's hashes",
     Check.Throws(DiskError.Tampered, () => Disk.Receive(Envelope.Build(hop, changed.SerializeState(hop.Details), false), bob, verify));
 
     var state = disk.SerializeState(hop.Details);
-    int labelAt = Format.GenesisSize + 4 + Format.HopDetailsSize;
+    int labelAt = Size.Genesis + 4 + Format.HopDetailsSize;
     state[labelAt] ^= 0xFF; // one pixel
     Check.Rejects(() => Disk.Receive(Envelope.Build(hop, state, false), bob, verify), "pixel changed");
 });
@@ -785,23 +827,26 @@ Check.Run("contents or label swapped in transit are caught by the hop's hashes",
 // =============================================================================
 Check.Section("Hop details");
 
-Check.Run("a hop commits to its details, and is signed and stamped over its first 112 bytes", () =>
+Check.Run("a hop commits to its details, and is signed and stamped over everything before its signature", () =>
 {
     var disk = FirstTrip(out var toBob, sealedUp: false);
     var (_, hop) = Disk.ReadOpenTransit(toBob, verify);
     var details = hop.Details!;
     var bytes = hop.Serialize();
-    Check.Equal(Format.HopSize, bytes.Length, "hop size");
+    Check.Equal(Size.Hop, bytes.Length, "hop size");
     Check.Equal(Format.HopDetailsSize, details.Serialize().Length, "details size");
-    Check.Bytes(bytes, toBob.AsSpan(Format.HeaderSize, Format.HopSize), "the hop is the 176 bytes after the header");
-    Check.Bytes(alice.Public.Bytes, bytes.AsSpan(0, 32), "from at 0");
-    Check.Bytes(bob.Public.Bytes, bytes.AsSpan(32, 32), "to at 32");
-    Check.Bytes(System.Security.Cryptography.SHA256.HashData([.. "floppynet/details/v2\0"u8, .. details.Serialize()]), bytes.AsSpan(64, 32), "commitment at 64");
-    Check.Equal(t0.AddMinutes(1).ToUnixTimeSeconds(), BitConverter.ToInt64(bytes, 96));
-    Check.Bytes(System.Security.Cryptography.SHA256.HashData(bytes), hop.Hash(), "hash of the 176 bytes");
-    Check.True(alice.Public.Verify([.. "floppynet/hop/v2\0"u8, .. bytes.AsSpan(0, 112)], bytes.AsSpan(112, 64)), "signature over the tag and bytes 0..112");
-    Check.Bytes(Primitives.Argon2id(bytes[..112], "floppynet-stamp2"u8.ToArray(), cheap.MemoryKiB, cheap.Iterations, 32),
-        Stamp.Hash(bytes.AsSpan(0, 112), cheap), "stamp over bytes 0..112 with the stamp2 salt");
+    Check.Bytes(bytes, toBob.AsSpan(Format.HeaderSize, Size.Hop), "the hop is the 193 bytes after the header");
+    Check.Bytes([1, 32, 0, .. alice.Public.Bytes], bytes.AsSpan(Size.HopFrom, Size.Key), "from at 0: suite 1, length 32, the key");
+    Check.Bytes(bob.Public.Encoded, bytes.AsSpan(Size.HopTo, Size.Key), "to at 35");
+    Check.Bytes(System.Security.Cryptography.SHA256.HashData([.. "floppynet/details/v3\0"u8, .. details.Serialize()]), bytes.AsSpan(Size.HopCommitment, 32), "commitment at 70");
+    Check.Equal(t0.AddMinutes(1).ToUnixTimeSeconds(), BitConverter.ToInt64(bytes, Size.HopTime));
+    Check.Bytes([1, 14, 0, .. BitConverter.GetBytes(cheap.MemoryKiB), (byte)cheap.Iterations, (byte)cheap.DifficultyBits],
+        bytes.AsSpan(Size.HopStamp, 3 + 6), "stamp at 110: kind 1, length 14, memory, passes, bits");
+    Check.Bytes(System.Security.Cryptography.SHA256.HashData(bytes), hop.Hash(), "hash of the whole hop");
+    Check.Bytes([64, 0], bytes.AsSpan(Size.HopSigned, 2), "signature length");
+    Check.True(alice.Public.Verify([.. "floppynet/hop/v3\0"u8, .. bytes.AsSpan(0, Size.HopSigned)], bytes.AsSpan(Size.HopSigned + 2, 64)), "signature over the tag and bytes 0..127");
+    Check.Bytes(Primitives.Argon2id(bytes[..Size.HopSigned], "floppynet-stamp3"u8.ToArray(), cheap.MemoryKiB, cheap.Iterations, 32),
+        Stamp.Hash(bytes.AsSpan(0, Size.HopSigned), cheap), "stamp over bytes 0..127 with the stamp3 salt");
 
     Check.Bytes(disk.Tip, details.Prev, "prev is the tip");
     Check.Bytes(disk.Volume.Hash(), details.VolumeHash, "volume hash");
@@ -810,12 +855,12 @@ Check.Run("a hop commits to its details, and is signed and stamped over its firs
 
     // in transit the state carries the envelope's details after the hops; at rest every hop is stored with its details
     var transit = disk.SerializeState(details);
-    Check.Bytes(details.Serialize(), transit.AsSpan(Format.GenesisSize + 4, Format.HopDetailsSize), "transit details after the hops");
+    Check.Bytes(details.Serialize(), transit.AsSpan(Size.Genesis + 4, Format.HopDetailsSize), "transit details after the hops");
     var atBob = Disk.Receive(toBob, bob, verify);
     var rest = atBob.SerializeState();
-    Check.Bytes(bytes, rest.AsSpan(Format.GenesisSize + 4, Format.HopSize), "stored hop");
-    Check.Bytes(details.Serialize(), rest.AsSpan(Format.GenesisSize + 4 + Format.HopSize, Format.HopDetailsSize), "stored details");
-    Check.Equal(Format.GenesisSize + 4 + Format.StoredHopSize + Format.LabelRecordSize + atBob.Volume.Serialize().Length, rest.Length, "no trailing details at rest");
+    Check.Bytes(bytes, rest.AsSpan(Size.Genesis + 4, Size.Hop), "stored hop");
+    Check.Bytes(details.Serialize(), rest.AsSpan(Size.Genesis + 4 + Size.Hop, Format.HopDetailsSize), "stored details");
+    Check.Equal(Size.Genesis + 4 + Size.StoredHop + Size.Label + atBob.Volume.Serialize().Length, rest.Length, "no trailing details at rest");
 });
 
 Check.Run("two sends of the same disk have different commitments, from different salts", () =>
@@ -864,7 +909,7 @@ Check.Run("a commitment that does not match its details is refused", () =>
     var atBob = Disk.Receive(open, bob, verify);
     var atCarol = Disk.Receive(atBob.Send(bob, carol.Public, Sending()), carol, verify);
     var rest = atCarol.SerializeState();
-    int secondDetails = Format.GenesisSize + 4 + Format.StoredHopSize + Format.HopSize;
+    int secondDetails = Size.Genesis + 4 + Size.StoredHop + Size.Hop;
     foreach (int at in new[] { 0, 64, 96 })
     {
         var copy = (byte[])rest.Clone();
@@ -887,7 +932,7 @@ Check.Run("details whose prev does not chain are refused, though signed and stam
     {
         var details = HopDetails.Create(prev, disk.Volume.Hash(), disk.Label.HashSpan);
         var hop = Hop.Create(alice, bob.Public, details, t0, cheap, default, null);
-        Check.True(hop.VerifySignature() && hop.VerifyStamp(cheap) && hop.MatchesDetails, "a well-made hop");
+        Check.True(hop.VerifySignature() && hop.VerifyStamp() && hop.MatchesDetails, "a well-made hop");
         Check.Throws(DiskError.BrokenChain, () => Disk.Receive(Envelope.Build(hop, disk.SerializeState(details), true), bob, verify));
     }
 
@@ -898,9 +943,9 @@ Check.Run("details whose prev does not chain are refused, though signed and stam
     var skipping = HopDetails.Create(atBob.Id, atBob.Volume.Hash(), atBob.Label.HashSpan);
     var skippingHop = Hop.Create(bob, carol.Public, skipping, t0, cheap, default, null);
     var state = atCarol.SerializeState();
-    int second = Format.GenesisSize + 4 + Format.StoredHopSize;
+    int second = Size.Genesis + 4 + Size.StoredHop;
     skippingHop.Serialize().CopyTo(state, second);
-    skipping.Serialize().CopyTo(state, second + Format.HopSize);
+    skipping.Serialize().CopyTo(state, second + Size.Hop);
     var e = Check.Throws(DiskError.BrokenChain, () => Disk.ParseState(state, 100).Verify(verify));
     Check.True(e.Message.Contains("Hop 2"), "names the hop");
 });
@@ -942,7 +987,7 @@ Check.Run("a label must be exactly 320x320 RGB", () =>
     disk.SetLabel(alice, Solid(4, 5, 6)); // relabel as often as you like; only the last one exists
     disk.Verify(verify);
     Check.Bytes(Solid(4, 5, 6), disk.Label.Pixels);
-    Check.Equal(Format.GenesisSize + 4 + Format.LabelRecordSize + 6, disk.SerializeState().Length, "one label, not a history of them");
+    Check.Equal(Size.Genesis + 4 + Size.Label + 6, disk.SerializeState().Length, "one label, not a history of them");
 });
 
 Check.Run("a label set by someone who never held the disk is refused", () =>
@@ -951,17 +996,17 @@ Check.Run("a label set by someone who never held the disk is refused", () =>
     var atBob = Disk.Receive(toBob, bob, verify);
     var forged = Label.Create(mallory, atBob.Id, atBob.Tip, Solid(0, 0, 0));
     var state = atBob.SerializeState();
-    forged.Serialize().CopyTo(state, Format.GenesisSize + 4 + Format.StoredHopSize);
+    forged.Serialize().CopyTo(state, Size.Genesis + 4 + Size.StoredHop);
     Check.Throws(DiskError.BadLabel, () => Disk.ParseState(state, 100).Verify(verify));
 
     // signed by a real past holder, but claiming a moment they were not holding it
     var misdated = Label.Create(alice, atBob.Id, atBob.Tip, Solid(0, 0, 0));
-    misdated.Serialize().CopyTo(state, Format.GenesisSize + 4 + Format.StoredHopSize);
+    misdated.Serialize().CopyTo(state, Size.Genesis + 4 + Size.StoredHop);
     Check.Throws(DiskError.BadLabel, () => Disk.ParseState(state, 100).Verify(verify));
 
     // set at a point that is not in this disk's history at all
     var nowhere = Label.Create(bob, atBob.Id, new byte[32], Solid(0, 0, 0));
-    nowhere.Serialize().CopyTo(state, Format.GenesisSize + 4 + Format.StoredHopSize);
+    nowhere.Serialize().CopyTo(state, Size.Genesis + 4 + Size.StoredHop);
     Check.Throws(DiskError.BadLabel, () => Disk.ParseState(state, 100).Verify(verify));
 });
 
@@ -970,7 +1015,7 @@ Check.Run("a label from another disk cannot be transplanted", () =>
     var one = Disk.Mint(alice, Solid(9, 9, 9), t0);
     var two = Disk.Mint(alice, Solid(1, 1, 1), t0);
     var state = two.SerializeState();
-    one.Label.Serialize().CopyTo(state, Format.GenesisSize + 4);
+    one.Label.Serialize().CopyTo(state, Size.Genesis + 4);
     Check.Rejects(() => Disk.ParseState(state, 100).Verify(verify), "transplanted label");
 });
 
@@ -984,7 +1029,7 @@ Check.Run("putting an old label back does not restore its 'untouched since' clai
 
     // carol peels bob's label and sticks alice's original record back on, signature and all
     var state = atCarol.SerializeState();
-    alicesLabel.CopyTo(state, Format.GenesisSize + 4 + 2 * Format.StoredHopSize);
+    alicesLabel.CopyTo(state, Size.Genesis + 4 + 2 * Size.StoredHop);
     var e = Check.Throws(DiskError.BadLabel, () => Disk.ParseState(state, 100).Verify(verify));
     Check.True(e.Message.Contains("hop 2"), "names the hop that carried a different label");
 
@@ -1003,9 +1048,9 @@ Check.Run("hops that do not link, or are signed by the wrong key, break the chai
     var atBob = Disk.Receive(toBob, bob, verify);
     var atCarol = Disk.Receive(atBob.Send(bob, carol.Public, Sending()), carol, verify);
     var state = atCarol.SerializeState();
-    int hops = Format.GenesisSize + 4;
+    int hops = Size.Genesis + 4;
 
-    const int stored = Format.StoredHopSize;
+    const int stored = Size.StoredHop;
 
     // swap the two hops, each with its details
     var swapped = (byte[])state.Clone();

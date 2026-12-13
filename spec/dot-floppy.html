@@ -7,15 +7,18 @@
 <title>The .floppy Format: Signed, Hand-Off Virtual Floppy Disks</title>
 <meta content="J. Whittington" name="author">
 <meta content="
-       This document specifies the .floppy format, version 2. A .floppy file
+       This document specifies the .floppy format, version 3. A .floppy file
       is a virtual 3.5-inch floppy disk: an object that holds one README and
       up to 224 attached files in 1,474,560 bytes, carries a 320x320 picture as
       its label, and records in a signed chain every key that has held it. A
       disk is handed from one holder to the next by a signed record that costs
       a small proof of work, and it is sealed to its recipient by default. The
-      format needs no server, no registry and no account: identity is an
-      Ed25519 key that each user generates, and everything that makes a disk
-      that particular disk travels inside the file. 
+      format needs no server, no registry and no account: identity is a key
+      that each user generates, and everything that makes a disk that
+      particular disk travels inside the file. Keys, signatures and sealing
+      belong to numbered suites, so that the cryptography can change over the
+      life of a disk; suite 1 is Ed25519, X25519, HKDF-SHA256 and
+      ChaCha20-Poly1305. 
     " name="description">
 <meta content="xml2rfc 3.31.0" name="generator">
 <meta content="floppy" name="keyword">
@@ -23,7 +26,7 @@
 <meta content="custody chain" name="keyword">
 <meta content="proof of work" name="keyword">
 <meta content="RTF" name="keyword">
-<meta content="draft-whittington-dot-floppy-00" name="ietf.draft">
+<meta content="draft-whittington-dot-floppy-01" name="ietf.draft">
 <!-- Generator version information:
   xml2rfc 3.31.0
     Python 3.9.6
@@ -1220,7 +1223,6 @@ li > p:last-of-type:only-child {
 }
 </style>
 <link href="rfc-local.css" rel="stylesheet" type="text/css">
-<script type="application/javascript">async function addMetadata(){try{const e=document.styleSheets[0].cssRules;for(let t=0;t<e.length;t++)if(/#identifiers/.exec(e[t].selectorText)){const a=e[t].cssText.replace("#identifiers","#external-updates");document.styleSheets[0].insertRule(a,document.styleSheets[0].cssRules.length)}}catch(e){console.log(e)}const e=document.getElementById("external-metadata");if(e)try{var t,a="",o=function(e){const t=document.getElementsByTagName("meta");for(let a=0;a<t.length;a++)if(t[a].getAttribute("name")===e)return t[a].getAttribute("content");return""}("rfc.number");if(o){t="https://www.rfc-editor.org/rfc/rfc"+o+".json";try{const e=await fetch(t);a=await e.json()}catch(e){t=document.URL.indexOf("html")>=0?document.URL.replace(/html$/,"json"):document.URL+".json";const o=await fetch(t);a=await o.json()}}if(!a)return;e.style.display="block";const s="",d="https://datatracker.ietf.org/doc",n="https://datatracker.ietf.org/ipr/search",c="https://www.rfc-editor.org/info",l=a.doc_id.toLowerCase(),i=a.doc_id.slice(0,3).toLowerCase(),f=a.doc_id.slice(3).replace(/^0+/,""),u={status:"Status",obsoletes:"Obsoletes",obsoleted_by:"Obsoleted By",updates:"Updates",updated_by:"Updated By",see_also:"See Also",errata_url:"Errata"};let h="<dl style='overflow:hidden' id='external-updates'>";["status","obsoletes","obsoleted_by","updates","updated_by","see_also","errata_url"].forEach(e=>{if("status"==e){a[e]=a[e].toLowerCase();var t=a[e].split(" "),o=t.length,w="",p=1;for(let e=0;e<o;e++)p<o?w=w+r(t[e])+" ":w+=r(t[e]),p++;a[e]=w}else if("obsoletes"==e||"obsoleted_by"==e||"updates"==e||"updated_by"==e){var g,m="",b=1;g=a[e].length;for(let t=0;t<g;t++)a[e][t]&&(a[e][t]=String(a[e][t]).toLowerCase(),m=b<g?m+"<a href='"+s+"/rfc/".concat(a[e][t])+"'>"+a[e][t].slice(3)+"</a>, ":m+"<a href='"+s+"/rfc/".concat(a[e][t])+"'>"+a[e][t].slice(3)+"</a>",b++);a[e]=m}else if("see_also"==e){var y,L="",C=1;y=a[e].length;for(let t=0;t<y;t++)if(a[e][t]){a[e][t]=String(a[e][t]);var _=a[e][t].slice(0,3),v=a[e][t].slice(3).replace(/^0+/,"");L=C<y?"RFC"!=_?L+"<a href='"+s+"/info/"+_.toLowerCase().concat(v.toLowerCase())+"'>"+_+" "+v+"</a>, ":L+"<a href='"+s+"/info/"+_.toLowerCase().concat(v.toLowerCase())+"'>"+v+"</a>, ":"RFC"!=_?L+"<a href='"+s+"/info/"+_.toLowerCase().concat(v.toLowerCase())+"'>"+_+" "+v+"</a>":L+"<a href='"+s+"/info/"+_.toLowerCase().concat(v.toLowerCase())+"'>"+v+"</a>",C++}a[e]=L}else if("errata_url"==e){var R="";R=a[e]?R+"<a href='"+a[e]+"'>Errata exist</a> | <a href='"+d+"/"+l+"'>Datatracker</a>| <a href='"+n+"/?"+i+"="+f+"&submit="+i+"'>IPR</a> | <a href='"+c+"/"+l+"'>Info page</a>":"<a href='"+d+"/"+l+"'>Datatracker</a> | <a href='"+n+"/?"+i+"="+f+"&submit="+i+"'>IPR</a> | <a href='"+c+"/"+l+"'>Info page</a>",a[e]=R}""!=a[e]?"Errata"==u[e]?h+=`<dt>More info:</dt><dd>${a[e]}</dd>`:h+=`<dt>${u[e]}:</dt><dd>${a[e]}</dd>`:"Errata"==u[e]&&(h+=`<dt>More info:</dt><dd>${a[e]}</dd>`)}),h+="</dl>",e.innerHTML=h}catch(e){console.log(e)}else console.log("Could not locate metadata <div> element");function r(e){return e.charAt(0).toUpperCase()+e.slice(1)}}window.removeEventListener("load",addMetadata),window.addEventListener("load",addMetadata);</script>
 </head>
 <body class="xml2rfc">
 <table class="ears">
@@ -1231,7 +1233,7 @@ li > p:last-of-type:only-child {
 </tr></thead>
 <tfoot><tr>
 <td class="left">Whittington</td>
-<td class="center">Expires 10 June 2027</td>
+<td class="center">Expires 15 June 2027</td>
 <td class="right">[Page]</td>
 </tr></tfoot>
 </table>
@@ -1241,15 +1243,15 @@ li > p:last-of-type:only-child {
 <dt class="label-workgroup">Workgroup:</dt>
 <dd class="workgroup">Network Working Group</dd>
 <dt class="label-internet-draft">Internet-Draft:</dt>
-<dd class="internet-draft">draft-whittington-dot-floppy-00</dd>
+<dd class="internet-draft">draft-whittington-dot-floppy-01</dd>
 <dt class="label-published">Published:</dt>
 <dd class="published">
-<time datetime="2026-12-07" class="published">7 December 2026</time>
+<time datetime="2026-12-12" class="published">12 December 2026</time>
     </dd>
 <dt class="label-intended-status">Intended Status:</dt>
 <dd class="intended-status">Informational</dd>
 <dt class="label-expires">Expires:</dt>
-<dd class="expires"><time datetime="2027-06-10">10 June 2027</time></dd>
+<dd class="expires"><time datetime="2027-06-15">15 June 2027</time></dd>
 <dt class="label-authors">Author:</dt>
 <dd class="authors">
 <div class="author">
@@ -1262,15 +1264,18 @@ li > p:last-of-type:only-child {
 <h1 id="title">The .floppy Format: Signed, Hand-Off Virtual Floppy Disks</h1>
 <section id="section-abstract">
       <h2 id="abstract"><a href="#abstract" class="selfRef">Abstract</a></h2>
-<p id="section-abstract-1">This document specifies the .floppy format, version 2. A .floppy file
+<p id="section-abstract-1">This document specifies the .floppy format, version 3. A .floppy file
       is a virtual 3.5-inch floppy disk: an object that holds one README and
       up to 224 attached files in 1,474,560 bytes, carries a 320x320 picture as
       its label, and records in a signed chain every key that has held it. A
       disk is handed from one holder to the next by a signed record that costs
       a small proof of work, and it is sealed to its recipient by default. The
-      format needs no server, no registry and no account: identity is an
-      Ed25519 key that each user generates, and everything that makes a disk
-      that particular disk travels inside the file.<a href="#section-abstract-1" class="pilcrow">¶</a></p>
+      format needs no server, no registry and no account: identity is a key
+      that each user generates, and everything that makes a disk that
+      particular disk travels inside the file. Keys, signatures and sealing
+      belong to numbered suites, so that the cryptography can change over the
+      life of a disk; suite 1 is Ed25519, X25519, HKDF-SHA256 and
+      ChaCha20-Poly1305.<a href="#section-abstract-1" class="pilcrow">¶</a></p>
 </section>
 <div id="status-of-memo">
 <section id="section-boilerplate.1">
@@ -1291,7 +1296,7 @@ li > p:last-of-type:only-child {
         time. It is inappropriate to use Internet-Drafts as reference
         material or to cite them other than as "work in progress."<a href="#section-boilerplate.1-3" class="pilcrow">¶</a></p>
 <p id="section-boilerplate.1-4">
-        This Internet-Draft will expire on 10 June 2027.<a href="#section-boilerplate.1-4" class="pilcrow">¶</a></p>
+        This Internet-Draft will expire on 15 June 2027.<a href="#section-boilerplate.1-4" class="pilcrow">¶</a></p>
 </section>
 </div>
 <div id="copyright">
@@ -1338,19 +1343,30 @@ li > p:last-of-type:only-child {
             </ul>
 </li>
           <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.3">
-            <p id="section-toc.1-1.3.1"><a href="#section-3" class="auto internal xref">3</a>.  <a href="#name-keys" class="internal xref">Keys</a></p>
+            <p id="section-toc.1-1.3.1"><a href="#section-3" class="auto internal xref">3</a>.  <a href="#name-keys-and-suites" class="internal xref">Keys and Suites</a></p>
 <ul class="compact toc ulBare ulEmpty">
 <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.3.2.1">
-                <p id="section-toc.1-1.3.2.1.1"><a href="#section-3.1" class="auto internal xref">3.1</a>.  <a href="#name-key-text" class="internal xref">Key Text</a></p>
+                <p id="section-toc.1-1.3.2.1.1"><a href="#section-3.1" class="auto internal xref">3.1</a>.  <a href="#name-suites" class="internal xref">Suites</a></p>
 </li>
               <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.3.2.2">
-                <p id="section-toc.1-1.3.2.2.1"><a href="#section-3.2" class="auto internal xref">3.2</a>.  <a href="#name-valid-public-keys" class="internal xref">Valid Public Keys</a></p>
+                <p id="section-toc.1-1.3.2.2.1"><a href="#section-3.2" class="auto internal xref">3.2</a>.  <a href="#name-keys-and-signatures-in-reco" class="internal xref">Keys and Signatures in Records</a></p>
 </li>
               <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.3.2.3">
-                <p id="section-toc.1-1.3.2.3.1"><a href="#section-3.3" class="auto internal xref">3.3</a>.  <a href="#name-valid-signatures" class="internal xref">Valid Signatures</a></p>
+                <p id="section-toc.1-1.3.2.3.1"><a href="#section-3.3" class="auto internal xref">3.3</a>.  <a href="#name-key-text" class="internal xref">Key Text</a></p>
 </li>
               <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.3.2.4">
-                <p id="section-toc.1-1.3.2.4.1"><a href="#section-3.4" class="auto internal xref">3.4</a>.  <a href="#name-the-same-key-seals" class="internal xref">The Same Key Seals</a></p>
+                <p id="section-toc.1-1.3.2.4.1"><a href="#section-3.4" class="auto internal xref">3.4</a>.  <a href="#name-suite-1" class="internal xref">Suite 1</a></p>
+<ul class="compact toc ulBare ulEmpty">
+<li class="compact toc ulBare ulEmpty" id="section-toc.1-1.3.2.4.2.1">
+                    <p id="section-toc.1-1.3.2.4.2.1.1"><a href="#section-3.4.1" class="auto internal xref">3.4.1</a>.  <a href="#name-valid-public-keys" class="internal xref">Valid Public Keys</a></p>
+</li>
+                  <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.3.2.4.2.2">
+                    <p id="section-toc.1-1.3.2.4.2.2.1"><a href="#section-3.4.2" class="auto internal xref">3.4.2</a>.  <a href="#name-valid-signatures" class="internal xref">Valid Signatures</a></p>
+</li>
+                  <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.3.2.4.2.3">
+                    <p id="section-toc.1-1.3.2.4.2.3.1"><a href="#section-3.4.3" class="auto internal xref">3.4.3</a>.  <a href="#name-the-same-key-seals" class="internal xref">The Same Key Seals</a></p>
+</li>
+                </ul>
 </li>
             </ul>
 </li>
@@ -1375,10 +1391,10 @@ li > p:last-of-type:only-child {
             <p id="section-toc.1-1.6.1"><a href="#section-6" class="auto internal xref">6</a>.  <a href="#name-state" class="internal xref">State</a></p>
 <ul class="compact toc ulBare ulEmpty">
 <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.6.2.1">
-                <p id="section-toc.1-1.6.2.1.1"><a href="#section-6.1" class="auto internal xref">6.1</a>.  <a href="#name-genesis-120-bytes" class="internal xref">Genesis (120 Bytes)</a></p>
+                <p id="section-toc.1-1.6.2.1.1"><a href="#section-6.1" class="auto internal xref">6.1</a>.  <a href="#name-genesis" class="internal xref">Genesis</a></p>
 </li>
               <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.6.2.2">
-                <p id="section-toc.1-1.6.2.2.1"><a href="#section-6.2" class="auto internal xref">6.2</a>.  <a href="#name-hop-176-bytes" class="internal xref">Hop (176 Bytes)</a></p>
+                <p id="section-toc.1-1.6.2.2.1"><a href="#section-6.2" class="auto internal xref">6.2</a>.  <a href="#name-hop" class="internal xref">Hop</a></p>
 </li>
               <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.6.2.3">
                 <p id="section-toc.1-1.6.2.3.1"><a href="#section-6.3" class="auto internal xref">6.3</a>.  <a href="#name-hop-details-128-bytes" class="internal xref">Hop Details (128 Bytes)</a></p>
@@ -1387,7 +1403,7 @@ li > p:last-of-type:only-child {
                 <p id="section-toc.1-1.6.2.4.1"><a href="#section-6.4" class="auto internal xref">6.4</a>.  <a href="#name-stamp" class="internal xref">Stamp</a></p>
 </li>
               <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.6.2.5">
-                <p id="section-toc.1-1.6.2.5.1"><a href="#section-6.5" class="auto internal xref">6.5</a>.  <a href="#name-label-307328-bytes" class="internal xref">Label (307,328 Bytes)</a></p>
+                <p id="section-toc.1-1.6.2.5.1"><a href="#section-6.5" class="auto internal xref">6.5</a>.  <a href="#name-label" class="internal xref">Label</a></p>
 </li>
               <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.6.2.6">
                 <p id="section-toc.1-1.6.2.6.1"><a href="#section-6.6" class="auto internal xref">6.6</a>.  <a href="#name-volume" class="internal xref">Volume</a></p>
@@ -1478,31 +1494,34 @@ li > p:last-of-type:only-child {
                 <p id="section-toc.1-1.11.2.3.1"><a href="#section-11.3" class="auto internal xref">11.3</a>.  <a href="#name-duplicates-are-detected-not" class="internal xref">Duplicates Are Detected, Not Prevented</a></p>
 </li>
               <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.11.2.4">
-                <p id="section-toc.1-1.11.2.4.1"><a href="#section-11.4" class="auto internal xref">11.4</a>.  <a href="#name-key-substitution" class="internal xref">Key Substitution</a></p>
+                <p id="section-toc.1-1.11.2.4.1"><a href="#section-11.4" class="auto internal xref">11.4</a>.  <a href="#name-suites-3" class="internal xref">Suites</a></p>
 </li>
               <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.11.2.5">
-                <p id="section-toc.1-1.11.2.5.1"><a href="#section-11.5" class="auto internal xref">11.5</a>.  <a href="#name-stamps-as-a-cost" class="internal xref">Stamps as a Cost</a></p>
+                <p id="section-toc.1-1.11.2.5.1"><a href="#section-11.5" class="auto internal xref">11.5</a>.  <a href="#name-key-substitution" class="internal xref">Key Substitution</a></p>
 </li>
               <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.11.2.6">
-                <p id="section-toc.1-1.11.2.6.1"><a href="#section-11.6" class="auto internal xref">11.6</a>.  <a href="#name-signature-strictness" class="internal xref">Signature Strictness</a></p>
+                <p id="section-toc.1-1.11.2.6.1"><a href="#section-11.6" class="auto internal xref">11.6</a>.  <a href="#name-stamps-as-a-cost" class="internal xref">Stamps as a Cost</a></p>
 </li>
               <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.11.2.7">
-                <p id="section-toc.1-1.11.2.7.1"><a href="#section-11.7" class="auto internal xref">11.7</a>.  <a href="#name-decompression-and-parsing-l" class="internal xref">Decompression and Parsing Limits</a></p>
+                <p id="section-toc.1-1.11.2.7.1"><a href="#section-11.7" class="auto internal xref">11.7</a>.  <a href="#name-signature-strictness" class="internal xref">Signature Strictness</a></p>
 </li>
               <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.11.2.8">
-                <p id="section-toc.1-1.11.2.8.1"><a href="#section-11.8" class="auto internal xref">11.8</a>.  <a href="#name-the-readme-never-fetches-or" class="internal xref">The README Never Fetches or Runs Anything</a></p>
+                <p id="section-toc.1-1.11.2.8.1"><a href="#section-11.8" class="auto internal xref">11.8</a>.  <a href="#name-decompression-and-parsing-l" class="internal xref">Decompression and Parsing Limits</a></p>
 </li>
               <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.11.2.9">
-                <p id="section-toc.1-1.11.2.9.1"><a href="#section-11.9" class="auto internal xref">11.9</a>.  <a href="#name-links" class="internal xref">Links</a></p>
+                <p id="section-toc.1-1.11.2.9.1"><a href="#section-11.9" class="auto internal xref">11.9</a>.  <a href="#name-the-readme-never-fetches-or" class="internal xref">The README Never Fetches or Runs Anything</a></p>
 </li>
               <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.11.2.10">
-                <p id="section-toc.1-1.11.2.10.1"><a href="#section-11.10" class="auto internal xref">11.10</a>. <a href="#name-attachment-names" class="internal xref">Attachment Names</a></p>
+                <p id="section-toc.1-1.11.2.10.1"><a href="#section-11.10" class="auto internal xref">11.10</a>. <a href="#name-links" class="internal xref">Links</a></p>
 </li>
               <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.11.2.11">
-                <p id="section-toc.1-1.11.2.11.1"><a href="#section-11.11" class="auto internal xref">11.11</a>. <a href="#name-key-loss-and-compromise" class="internal xref">Key Loss and Compromise</a></p>
+                <p id="section-toc.1-1.11.2.11.1"><a href="#section-11.11" class="auto internal xref">11.11</a>. <a href="#name-attachment-names" class="internal xref">Attachment Names</a></p>
 </li>
               <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.11.2.12">
-                <p id="section-toc.1-1.11.2.12.1"><a href="#section-11.12" class="auto internal xref">11.12</a>. <a href="#name-other-properties" class="internal xref">Other Properties</a></p>
+                <p id="section-toc.1-1.11.2.12.1"><a href="#section-11.12" class="auto internal xref">11.12</a>. <a href="#name-key-loss-and-compromise" class="internal xref">Key Loss and Compromise</a></p>
+</li>
+              <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.11.2.13">
+                <p id="section-toc.1-1.11.2.13.1"><a href="#section-11.13" class="auto internal xref">11.13</a>. <a href="#name-other-properties" class="internal xref">Other Properties</a></p>
 </li>
             </ul>
 </li>
@@ -1558,9 +1577,13 @@ li > p:last-of-type:only-child {
       of everyone who has held it. No server or organization is needed for a
       disk to stay valid. Any channel that can carry a blob can carry a
       disk.<a href="#section-1-2" class="pilcrow">¶</a></p>
-<p id="section-1-3">There are no accounts. An identity is an Ed25519 public key
-      <span>[<a href="#RFC8032" class="cite xref">RFC8032</a>]</span> that its owner generates; nobody issues or
-      registers keys. There are no names in the format: a name is whatever the
+<p id="section-1-3">There are no accounts. An identity is a public key that its owner
+      generates; nobody issues or registers keys. Every key belongs to a
+      numbered suite (<a href="#suites" class="auto internal xref">Section 3.1</a>), which fixes how it signs and
+      how disks are sealed to it, so that new cryptography can be added
+      without changing the rest of the format, and one disk can pass between
+      keys of different suites. Suite 1 is Ed25519 <span>[<a href="#RFC8032" class="cite xref">RFC8032</a>]</span>
+      with X25519 sealing. There are no names in the format: a name is whatever the
       reader's own address book says about a key. Public keys are exchanged
       once, over any channel, before disks are handed between their
       owners.<a href="#section-1-3" class="pilcrow">¶</a></p>
@@ -1606,7 +1629,7 @@ li > p:last-of-type:only-child {
           claims by whoever wrote them.<a href="#section-2.2-1.1" class="pilcrow">¶</a>
 </li>
           <li class="normal" id="section-2.2-1.2">Bit strings are read most significant bit first within each
-          byte: the base32 of key text (<a href="#key-text" class="auto internal xref">Section 3.1</a>) packs bits
+          byte: the base32 of key text (<a href="#key-text" class="auto internal xref">Section 3.3</a>) packs bits
           as <span>[<a href="#RFC4648" class="cite xref">RFC4648</a>]</span> does, and the leading zero bits of a stamp
           (<a href="#stamp" class="auto internal xref">Section 6.4</a>) are counted from the most significant bit
           of byte 0.<a href="#section-2.2-1.2" class="pilcrow">¶</a>
@@ -1615,21 +1638,26 @@ li > p:last-of-type:only-child {
           magic, are hexadecimal.<a href="#section-2.2-1.3" class="pilcrow">¶</a>
 </li>
           <li class="normal" id="section-2.2-1.4">"||" is concatenation. "X[a..b]" is the bytes of X from offset a
-          up to, but not including, offset b; "bytes 0..112" of a record are
-          its first 112 bytes.<a href="#section-2.2-1.4" class="pilcrow">¶</a>
+          up to, but not including, offset b.<a href="#section-2.2-1.4" class="pilcrow">¶</a>
 </li>
-          <li class="normal" id="section-2.2-1.5">Hash: SHA-256 <span>[<a href="#FIPS180-4" class="cite xref">FIPS180-4</a>]</span>. Signatures: Ed25519
-          <span>[<a href="#RFC8032" class="cite xref">RFC8032</a>]</span>. Key agreement: X25519 <span>[<a href="#RFC7748" class="cite xref">RFC7748</a>]</span>.<a href="#section-2.2-1.5" class="pilcrow">¶</a>
+          <li class="normal" id="section-2.2-1.5">Hash: SHA-256 <span>[<a href="#FIPS180-4" class="cite xref">FIPS180-4</a>]</span>, for every hash in this
+          document whatever the suites involved.<a href="#section-2.2-1.5" class="pilcrow">¶</a>
 </li>
-          <li class="normal" id="section-2.2-1.6">Sealing cipher: ChaCha20-Poly1305 <span>[<a href="#RFC8439" class="cite xref">RFC8439</a>]</span>. Key
-          derivation: HKDF-SHA256 <span>[<a href="#RFC5869" class="cite xref">RFC5869</a>]</span>.<a href="#section-2.2-1.6" class="pilcrow">¶</a>
+          <li class="normal" id="section-2.2-1.6">Compression: raw DEFLATE <span>[<a href="#RFC1951" class="cite xref">RFC1951</a>]</span>.<a href="#section-2.2-1.6" class="pilcrow">¶</a>
 </li>
-          <li class="normal" id="section-2.2-1.7">Stamp: Argon2id <span>[<a href="#RFC9106" class="cite xref">RFC9106</a>]</span>, version 0x13.<a href="#section-2.2-1.7" class="pilcrow">¶</a>
+          <li class="normal" id="section-2.2-1.7">Signatures and sealing: as the suite of the key involved says
+          (<a href="#suites" class="auto internal xref">Section 3.1</a>).<a href="#section-2.2-1.7" class="pilcrow">¶</a>
 </li>
-          <li class="normal" id="section-2.2-1.8">Compression: raw DEFLATE <span>[<a href="#RFC1951" class="cite xref">RFC1951</a>]</span>.<a href="#section-2.2-1.8" class="pilcrow">¶</a>
+          <li class="normal" id="section-2.2-1.8">Stamps: as the stamp's kind says (<a href="#stamp" class="auto internal xref">Section 6.4</a>).<a href="#section-2.2-1.8" class="pilcrow">¶</a>
 </li>
           <li class="normal" id="section-2.2-1.9">"Malformed" means that a reader <span class="bcp14">MUST</span> refuse the
           whole file.<a href="#section-2.2-1.9" class="pilcrow">¶</a>
+</li>
+          <li class="normal" id="section-2.2-1.10">"Unsupported" means that a reader <span class="bcp14">MUST</span> refuse the
+          whole file, or the key text, because it uses a format version, a
+          suite or a stamp kind that the reader does not implement. A reader
+          <span class="bcp14">SHOULD</span> report it differently from malformed, since a
+          newer reader may accept it.<a href="#section-2.2-1.10" class="pilcrow">¶</a>
 </li>
         </ul>
 <p id="section-2.2-2">The test vectors (<a href="#vectors" class="auto internal xref">Appendix A</a>) were produced by one
@@ -1645,7 +1673,7 @@ li > p:last-of-type:only-child {
 <a href="#section-2.3" class="section-number selfRef">2.3. </a><a href="#name-strings-and-tags" class="section-name selfRef">Strings and Tags</a>
         </h3>
 <p id="section-2.3-1">Quoted strings are ASCII. tag("...") means the string followed by
-        one zero byte; a quoted string without tag has no zero byte. Four
+        one zero byte; a quoted string without tag has no zero byte. Five
         strings are tags; the sealing info and the stamp salt are not. These
         strings are part of the bytes of the format and are used exactly as
         listed. The lengths of the tags include their zero byte.<a href="#section-2.3-1" class="pilcrow">¶</a></p>
@@ -1664,33 +1692,38 @@ li > p:last-of-type:only-child {
           </thead>
           <tbody>
             <tr>
+              <td class="text-left" rowspan="1" colspan="1">Key text checksum</td>
+              <td class="text-left" rowspan="1" colspan="1">tag("floppynet/key/v3")</td>
+              <td class="text-left" rowspan="1" colspan="1">17</td>
+            </tr>
+            <tr>
               <td class="text-left" rowspan="1" colspan="1">Genesis signature</td>
-              <td class="text-left" rowspan="1" colspan="1">tag("floppynet/genesis/v1")</td>
+              <td class="text-left" rowspan="1" colspan="1">tag("floppynet/genesis/v3")</td>
               <td class="text-left" rowspan="1" colspan="1">21</td>
             </tr>
             <tr>
               <td class="text-left" rowspan="1" colspan="1">Hop signature</td>
-              <td class="text-left" rowspan="1" colspan="1">tag("floppynet/hop/v2")</td>
+              <td class="text-left" rowspan="1" colspan="1">tag("floppynet/hop/v3")</td>
               <td class="text-left" rowspan="1" colspan="1">17</td>
             </tr>
             <tr>
               <td class="text-left" rowspan="1" colspan="1">Hop details</td>
-              <td class="text-left" rowspan="1" colspan="1">tag("floppynet/details/v2")</td>
+              <td class="text-left" rowspan="1" colspan="1">tag("floppynet/details/v3")</td>
               <td class="text-left" rowspan="1" colspan="1">21</td>
             </tr>
             <tr>
               <td class="text-left" rowspan="1" colspan="1">Label signature</td>
-              <td class="text-left" rowspan="1" colspan="1">tag("floppynet/label/v1")</td>
+              <td class="text-left" rowspan="1" colspan="1">tag("floppynet/label/v3")</td>
               <td class="text-left" rowspan="1" colspan="1">19</td>
             </tr>
             <tr>
-              <td class="text-left" rowspan="1" colspan="1">Sealing (HKDF info)</td>
-              <td class="text-left" rowspan="1" colspan="1">"floppynet/seal/v2"</td>
+              <td class="text-left" rowspan="1" colspan="1">Sealing, suite 1 (HKDF info)</td>
+              <td class="text-left" rowspan="1" colspan="1">"floppynet/seal/v3"</td>
               <td class="text-left" rowspan="1" colspan="1">17</td>
             </tr>
             <tr>
-              <td class="text-left" rowspan="1" colspan="1">Stamp (Argon2id salt)</td>
-              <td class="text-left" rowspan="1" colspan="1">"floppynet-stamp2"</td>
+              <td class="text-left" rowspan="1" colspan="1">Stamp, kind 1 (Argon2id salt)</td>
+              <td class="text-left" rowspan="1" colspan="1">"floppynet-stamp3"</td>
               <td class="text-left" rowspan="1" colspan="1">16</td>
             </tr>
           </tbody>
@@ -1724,7 +1757,7 @@ li > p:last-of-type:only-child {
 </dd>
           <dd class="break"></dd>
 <dt id="section-2.4-1.9">Disk ID:</dt>
-          <dd style="margin-left: 1.5em" id="section-2.4-1.10">SHA-256 of the 120-byte genesis record (<a href="#genesis" class="auto internal xref">Section 6.1</a>).<a href="#section-2.4-1.10" class="pilcrow">¶</a>
+          <dd style="margin-left: 1.5em" id="section-2.4-1.10">SHA-256 of the genesis record (<a href="#genesis" class="auto internal xref">Section 6.1</a>).<a href="#section-2.4-1.10" class="pilcrow">¶</a>
 </dd>
           <dd class="break"></dd>
 <dt id="section-2.4-1.11">Tip:</dt>
@@ -1755,6 +1788,11 @@ li > p:last-of-type:only-child {
 <dt id="section-2.4-1.21">Caddy:</dt>
           <dd style="margin-left: 1.5em" id="section-2.4-1.22">A user's own collection of disks at rest.<a href="#section-2.4-1.22" class="pilcrow">¶</a>
 </dd>
+          <dd class="break"></dd>
+<dt id="section-2.4-1.23">Suite:</dt>
+          <dd style="margin-left: 1.5em" id="section-2.4-1.24">A numbered set of algorithms for signing and sealing that a key
+          belongs to (<a href="#suites" class="auto internal xref">Section 3.1</a>).<a href="#section-2.4-1.24" class="pilcrow">¶</a>
+</dd>
         <dd class="break"></dd>
 </dl>
 </section>
@@ -1763,152 +1801,278 @@ li > p:last-of-type:only-child {
 </div>
 <div id="keys">
 <section id="section-3">
-      <h2 id="name-keys">
-<a href="#section-3" class="section-number selfRef">3. </a><a href="#name-keys" class="section-name selfRef">Keys</a>
+      <h2 id="name-keys-and-suites">
+<a href="#section-3" class="section-number selfRef">3. </a><a href="#name-keys-and-suites" class="section-name selfRef">Keys and Suites</a>
       </h2>
-<p id="section-3-1">An identity is an Ed25519 public key (32 bytes). There are no names in
-      the format. A name is whatever the reader's own address book says about
-      a key.<a href="#section-3-1" class="pilcrow">¶</a></p>
-<div id="key-text">
+<p id="section-3-1">An identity is a public key. There are no names in the format. A name
+      is whatever the reader's own address book says about a key.<a href="#section-3-1" class="pilcrow">¶</a></p>
+<div id="suites">
 <section id="section-3.1">
-        <h3 id="name-key-text">
-<a href="#section-3.1" class="section-number selfRef">3.1. </a><a href="#name-key-text" class="section-name selfRef">Key Text</a>
+        <h3 id="name-suites">
+<a href="#section-3.1" class="section-number selfRef">3.1. </a><a href="#name-suites" class="section-name selfRef">Suites</a>
         </h3>
-<p id="section-3.1-1">A key is written as text: a prefix, then base32 <span>[<a href="#RFC4648" class="cite xref">RFC4648</a>]</span> in lowercase ("a" to "z", "2" to "7"), without
-        padding, of:<a href="#section-3.1-1" class="pilcrow">¶</a></p>
-<div class="lang-pseudocode sourcecode" id="section-3.1-2">
-<pre>
-key(32) || checksum(2)
-checksum = SHA-256(prefix || key)[0..2]
-</pre><a href="#section-3.1-2" class="pilcrow">¶</a>
-</div>
-<p id="section-3.1-3">The prefix is hashed as ASCII, exactly as listed in <a href="#key-prefix" class="auto internal xref">Table 2</a>. The 34 bytes make 55 characters; the last
-        character carries 3 spare bits, which <span class="bcp14">MUST</span> be
-        zero.<a href="#section-3.1-3" class="pilcrow">¶</a></p>
-<span id="name-key-text-prefixes"></span><div id="key-prefix">
+<p id="section-3.1-1">Every key belongs to a suite. A suite is a number that fixes, as one
+        set, what a public key and a secret key are, how a key signs and how
+        a signature is verified, and how a disk is sealed to a key and opened.
+        Algorithms are not chosen separately: a key names its suite and the
+        suite names everything else. Hashing and compression are not part of
+        a suite; they are fixed by the format version.<a href="#section-3.1-1" class="pilcrow">¶</a></p>
+<span id="name-suites-2"></span><div id="suite-table">
 <table class="center" id="table-2">
           <caption>
 <a href="#table-2" class="selfRef">Table 2</a>:
+<a href="#name-suites-2" class="selfRef">Suites</a>
+          </caption>
+<thead>
+            <tr>
+              <th class="text-left" rowspan="1" colspan="1">Suite</th>
+              <th class="text-left" rowspan="1" colspan="1">Public key</th>
+              <th class="text-left" rowspan="1" colspan="1">Signature</th>
+              <th class="text-left" rowspan="1" colspan="1">Sealing</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td class="text-left" rowspan="1" colspan="1">0</td>
+              <td class="text-left" rowspan="1" colspan="3">reserved, never valid</td>
+            </tr>
+            <tr>
+              <td class="text-left" rowspan="1" colspan="1">1</td>
+              <td class="text-left" rowspan="1" colspan="1">Ed25519, 32 bytes</td>
+              <td class="text-left" rowspan="1" colspan="1">Ed25519, 64 bytes</td>
+              <td class="text-left" rowspan="1" colspan="1">X25519, HKDF-SHA256, ChaCha20-Poly1305 (<a href="#sealing" class="auto internal xref">Section 5</a>)</td>
+            </tr>
+            <tr>
+              <td class="text-left" rowspan="1" colspan="1">2 to 254</td>
+              <td class="text-left" rowspan="1" colspan="3">unassigned</td>
+            </tr>
+            <tr>
+              <td class="text-left" rowspan="1" colspan="1">255</td>
+              <td class="text-left" rowspan="1" colspan="3">reserved, never valid</td>
+            </tr>
+          </tbody>
+        </table>
+</div>
+<p id="section-3.1-3">A suite is added by a revision of this document that defines all of
+        the above for it, gives the length of its public keys, secret keys
+        and signatures, and adds test vectors for it. A suite's lengths are
+        fixed: every key of a suite has the same length, and so does every
+        signature.<a href="#section-3.1-3" class="pilcrow">¶</a></p>
+<p id="section-3.1-4">One disk can hold keys of several suites. Each signature is made
+        and verified under the suite of the key that made it, and a disk is
+        sealed under the suite of the key it is sealed to. Since every key
+        names its own suite and nothing is negotiated, a sender cannot be led
+        to sign or seal under a different suite from the one the key
+        names.<a href="#section-3.1-4" class="pilcrow">¶</a></p>
+<p id="section-3.1-5">A reader that does not implement a suite can still read every
+        length in a file, and so parse it (<a href="#reading-order" class="auto internal xref">Section 8.2</a>),
+        but cannot verify a signature made by a key of that suite. Where the
+        rules of <a href="#rules" class="auto internal xref">Section 8</a> need such a signature verified, the
+        file is unsupported.<a href="#section-3.1-5" class="pilcrow">¶</a></p>
+</section>
+</div>
+<div id="encodings">
+<section id="section-3.2">
+        <h3 id="name-keys-and-signatures-in-reco">
+<a href="#section-3.2" class="section-number selfRef">3.2. </a><a href="#name-keys-and-signatures-in-reco" class="section-name selfRef">Keys and Signatures in Records</a>
+        </h3>
+<p id="section-3.2-1">In every record, a public key is written with its suite and its
+        length, and a signature with its length:<a href="#section-3.2-1" class="pilcrow">¶</a></p>
+<div class="lang-pseudocode sourcecode" id="section-3.2-2">
+<pre>
+key       = suite(1) || length(u16) || bytes(length)
+signature = length(u16) || bytes(length)
+
+suite 1:   key       = 01 || 20 00 || 32 bytes        (35 bytes)
+           signature = 40 00 || 64 bytes              (66 bytes)
+</pre><a href="#section-3.2-2" class="pilcrow">¶</a>
+</div>
+<p id="section-3.2-3">A reader parsing a key:<a href="#section-3.2-3" class="pilcrow">¶</a></p>
+<ul class="normal">
+<li class="normal" id="section-3.2-4.1">refuses suite 0 and suite 255 as malformed;<a href="#section-3.2-4.1" class="pilcrow">¶</a>
+</li>
+          <li class="normal" id="section-3.2-4.2">for a suite it implements, refuses as malformed a length other
+          than the suite's length and a key that is not valid for the suite
+          (for suite 1, <a href="#valid-key" class="auto internal xref">Section 3.4.1</a>);<a href="#section-3.2-4.2" class="pilcrow">¶</a>
+</li>
+          <li class="normal" id="section-3.2-4.3">for a suite it does not implement, takes the bytes as they
+          are.<a href="#section-3.2-4.3" class="pilcrow">¶</a>
+</li>
+        </ul>
+<p id="section-3.2-5">A signature in a record is made by a key named in the same record
+        (the maker, "from" or the setter). A reader refuses as malformed a
+        signature whose length is not the length that key's suite gives, when
+        it implements that suite. Two keys are the same key when their whole
+        encodings, suite and length included, are the same bytes.<a href="#section-3.2-5" class="pilcrow">¶</a></p>
+</section>
+</div>
+<div id="key-text">
+<section id="section-3.3">
+        <h3 id="name-key-text">
+<a href="#section-3.3" class="section-number selfRef">3.3. </a><a href="#name-key-text" class="section-name selfRef">Key Text</a>
+        </h3>
+<p id="section-3.3-1">A key is written as text: a prefix, then base32 <span>[<a href="#RFC4648" class="cite xref">RFC4648</a>]</span> in lowercase ("a" to "z", "2" to "7"), without
+        padding, of:<a href="#section-3.3-1" class="pilcrow">¶</a></p>
+<div class="lang-pseudocode sourcecode" id="section-3.3-2">
+<pre>
+suite(1) || key || checksum(2)
+checksum = SHA-256(tag("floppynet/key/v3") || prefix || suite
+                   || key)[0..2]
+</pre><a href="#section-3.3-2" class="pilcrow">¶</a>
+</div>
+<p id="section-3.3-3">"key" is the public key, or for secret key text the secret key,
+        with the length its suite gives; key text has no length field. The
+        prefix is hashed as ASCII, exactly as listed in <a href="#key-prefix" class="auto internal xref">Table 3</a>. The base32 packs the bytes most significant bit
+        first, as <span>[<a href="#RFC4648" class="cite xref">RFC4648</a>]</span> does; spare bits in the last
+        character, if the byte count leaves any, <span class="bcp14">MUST</span> be
+        zero.<a href="#section-3.3-3" class="pilcrow">¶</a></p>
+<span id="name-key-text-prefixes"></span><div id="key-prefix">
+<table class="center" id="table-3">
+          <caption>
+<a href="#table-3" class="selfRef">Table 3</a>:
 <a href="#name-key-text-prefixes" class="selfRef">Key Text Prefixes</a>
           </caption>
 <thead>
             <tr>
               <th class="text-left" rowspan="1" colspan="1">Key</th>
               <th class="text-left" rowspan="1" colspan="1">Prefix</th>
-              <th class="text-left" rowspan="1" colspan="1">Length</th>
+              <th class="text-left" rowspan="1" colspan="1">Suite 1 length</th>
             </tr>
           </thead>
           <tbody>
             <tr>
               <td class="text-left" rowspan="1" colspan="1">public key</td>
               <td class="text-left" rowspan="1" colspan="1">floppy:</td>
-              <td class="text-left" rowspan="1" colspan="1">62 characters</td>
+              <td class="text-left" rowspan="1" colspan="1">63 characters</td>
             </tr>
             <tr>
-              <td class="text-left" rowspan="1" colspan="1">secret key (the 32-byte seed)</td>
+              <td class="text-left" rowspan="1" colspan="1">secret key</td>
               <td class="text-left" rowspan="1" colspan="1">floppy‑secret:</td>
-              <td class="text-left" rowspan="1" colspan="1">69 characters</td>
+              <td class="text-left" rowspan="1" colspan="1">70 characters</td>
             </tr>
           </tbody>
         </table>
 </div>
-<p id="section-3.1-5">The base32 packs the 34 bytes most significant bit first, as <span>[<a href="#RFC4648" class="cite xref">RFC4648</a>]</span> does, so the 3 spare bits are the low bits of the
-        last character.<a href="#section-3.1-5" class="pilcrow">¶</a></p>
-<p id="section-3.1-6">Reading key text:<a href="#section-3.1-6" class="pilcrow">¶</a></p>
+<p id="section-3.3-5">For suite 1, 1 + 32 + 2 = 35 bytes make exactly 56 characters,
+        with no spare bits. The tag in the checksum means that version 2 key
+        text, which had no suite byte and a checksum without the tag, fails
+        the checksum rather than reading as a key of some other suite.<a href="#section-3.3-5" class="pilcrow">¶</a></p>
+<p id="section-3.3-6">Reading key text:<a href="#section-3.3-6" class="pilcrow">¶</a></p>
 <ul class="normal">
-<li class="normal" id="section-3.1-7.1">White space before and after the text is ignored. White space
+<li class="normal" id="section-3.3-7.1">White space before and after the text is ignored. White space
           here is any character with the Unicode White_Space property, which
           includes U+00A0 and U+2028 as well as ASCII space, tab, CR, LF, VT
-          and FF.<a href="#section-3.1-7.1" class="pilcrow">¶</a>
+          and FF.<a href="#section-3.3-7.1" class="pilcrow">¶</a>
 </li>
-          <li class="normal" id="section-3.1-7.2">Letters, including those of the prefix, may be either case, and
+          <li class="normal" id="section-3.3-7.2">Letters, including those of the prefix, may be either case, and
           may be mixed within one text; a reader <span class="bcp14">MUST</span> accept
           both cases. Only ASCII letters fold: a character outside ASCII is
           outside the alphabet even if a Unicode case mapping turns it into an
-          ASCII letter (U+212A KELVIN SIGN, for example).<a href="#section-3.1-7.2" class="pilcrow">¶</a>
+          ASCII letter (U+212A KELVIN SIGN, for example).<a href="#section-3.3-7.2" class="pilcrow">¶</a>
 </li>
-          <li class="normal" id="section-3.1-7.3">A reader <span class="bcp14">MUST</span> refuse anything else: a wrong
+          <li class="normal" id="section-3.3-7.3">A reader <span class="bcp14">MUST</span> refuse anything else: a wrong
           prefix (including public key text where secret key text is expected,
           and the reverse), white space or "=" inside, characters outside the
-          alphabet, non-zero spare bits, a wrong length, a wrong
-          checksum.<a href="#section-3.1-7.3" class="pilcrow">¶</a>
+          alphabet, non-zero spare bits, a wrong checksum, suite 0 or 255, a
+          length other than its suite's, and a public key that is not valid
+          for its suite.<a href="#section-3.3-7.3" class="pilcrow">¶</a>
+</li>
+          <li class="normal" id="section-3.3-7.4">Key text that is well formed but of a suite the reader does not
+          implement is unsupported. A reader can tell this once it has decoded
+          the text, since the checksum covers the bytes whatever their
+          suite.<a href="#section-3.3-7.4" class="pilcrow">¶</a>
 </li>
         </ul>
-<p id="section-3.1-8">The checksum is always computed over the prefix as listed in <a href="#key-prefix" class="auto internal xref">Table 2</a>, in lowercase, whatever case the text was
+<p id="section-3.3-8">The checksum is always computed over the prefix as listed in <a href="#key-prefix" class="auto internal xref">Table 3</a>, in lowercase, whatever case the text was
         written in; the checksum of a secret key uses
-        "floppy‑secret:". Any 32 bytes are a valid seed, so secret key
-        text needs no check beyond these.<a href="#section-3.1-8" class="pilcrow">¶</a></p>
+        "floppy‑secret:".<a href="#section-3.3-8" class="pilcrow">¶</a></p>
 </section>
 </div>
-<div id="valid-key">
-<section id="section-3.2">
-        <h3 id="name-valid-public-keys">
-<a href="#section-3.2" class="section-number selfRef">3.2. </a><a href="#name-valid-public-keys" class="section-name selfRef">Valid Public Keys</a>
+<div id="suite1">
+<section id="section-3.4">
+        <h3 id="name-suite-1">
+<a href="#section-3.4" class="section-number selfRef">3.4. </a><a href="#name-suite-1" class="section-name selfRef">Suite 1</a>
         </h3>
-<p id="section-3.2-1">A valid public key is 32 bytes that decode to a point on Ed25519 by
-        <span>[<a href="#RFC8032" class="cite xref">RFC8032</a>]</span>: the y coordinate (bit 255 cleared) is below
-        p = 2^255 - 19, an x exists for it, and x = 0 does not come with the
-        sign bit set. The point's order <span class="bcp14">MUST</span> be exactly<a href="#section-3.2-1" class="pilcrow">¶</a></p>
-<div class="alignLeft art-ascii-art art-text artwork" id="section-3.2-2">
+<p id="section-3.4-1">A suite 1 public key is an Ed25519 public key <span>[<a href="#RFC8032" class="cite xref">RFC8032</a>]</span> (32 bytes). Its secret key is the 32-byte Ed25519
+        seed; any 32 bytes are a valid seed. Its signatures are pure Ed25519
+        (64 bytes). Disks are sealed to it with X25519 <span>[<a href="#RFC7748" class="cite xref">RFC7748</a>]</span>, HKDF-SHA256 <span>[<a href="#RFC5869" class="cite xref">RFC5869</a>]</span> and
+        ChaCha20-Poly1305 <span>[<a href="#RFC8439" class="cite xref">RFC8439</a>]</span>, using the same key
+        (<a href="#x25519" class="auto internal xref">Section 3.4.3</a>, <a href="#sealing" class="auto internal xref">Section 5</a>).<a href="#section-3.4-1" class="pilcrow">¶</a></p>
+<div id="valid-key">
+<section id="section-3.4.1">
+          <h4 id="name-valid-public-keys">
+<a href="#section-3.4.1" class="section-number selfRef">3.4.1. </a><a href="#name-valid-public-keys" class="section-name selfRef">Valid Public Keys</a>
+          </h4>
+<p id="section-3.4.1-1">A valid suite 1 public key is 32 bytes that decode to a point on
+          Ed25519 by <span>[<a href="#RFC8032" class="cite xref">RFC8032</a>]</span>: the y coordinate (bit 255
+          cleared) is below p = 2^255 - 19, an x exists for it, and x = 0 does
+          not come with the sign bit set. The point's order
+          <span class="bcp14">MUST</span> be exactly<a href="#section-3.4.1-1" class="pilcrow">¶</a></p>
+<div class="alignLeft art-ascii-art art-text artwork" id="section-3.4.1-2">
 <pre>
 L = 2^252 + 27742317777372353535851937790883648493
-</pre><a href="#section-3.2-2" class="pilcrow">¶</a>
+</pre><a href="#section-3.4.1-2" class="pilcrow">¶</a>
 </div>
-<p id="section-3.2-3">that is, [L]A is the neutral point and A is not. This refuses
-        small-order points and points with a small-order component.<a href="#section-3.2-3" class="pilcrow">¶</a></p>
-<p id="section-3.2-4">Every key a reader takes in <span class="bcp14">MUST</span> be checked: key
-        text, and the maker, "from", "to" and label setter in every record. A
-        record holding a key that is not valid is malformed. Keys are checked
-        as each record is read (<a href="#reading-order" class="auto internal xref">Section 8.2</a>), so a
-        signature is never verified against a key that is not valid.<a href="#section-3.2-4" class="pilcrow">¶</a></p>
+<p id="section-3.4.1-3">that is, [L]A is the neutral point and A is not. This refuses
+          small-order points and points with a small-order component.<a href="#section-3.4.1-3" class="pilcrow">¶</a></p>
+<p id="section-3.4.1-4">Every suite 1 key a reader takes in <span class="bcp14">MUST</span> be
+          checked: key text, and the maker, "from", "to" and label setter in
+          every record. A record holding a key that is not valid is malformed.
+          Keys are checked as each record is read (<a href="#reading-order" class="auto internal xref">Section 8.2</a>), so a signature is never verified against
+          a key that is not valid.<a href="#section-3.4.1-4" class="pilcrow">¶</a></p>
 </section>
 </div>
 <div id="valid-signature">
-<section id="section-3.3">
-        <h3 id="name-valid-signatures">
-<a href="#section-3.3" class="section-number selfRef">3.3. </a><a href="#name-valid-signatures" class="section-name selfRef">Valid Signatures</a>
-        </h3>
-<p id="section-3.3-1">A valid signature is pure Ed25519 (no context, no prehash) by <span>[<a href="#RFC8032" class="cite xref">RFC8032</a>]</span>, read strictly:<a href="#section-3.3-1" class="pilcrow">¶</a></p>
-<ol start="1" type="1" class="normal type-1" id="section-3.3-2">
-          <li id="section-3.3-2.1">It is 64 bytes, R || S.<a href="#section-3.3-2.1" class="pilcrow">¶</a>
+<section id="section-3.4.2">
+          <h4 id="name-valid-signatures">
+<a href="#section-3.4.2" class="section-number selfRef">3.4.2. </a><a href="#name-valid-signatures" class="section-name selfRef">Valid Signatures</a>
+          </h4>
+<p id="section-3.4.2-1">A valid suite 1 signature is pure Ed25519 (no context, no
+          prehash) by <span>[<a href="#RFC8032" class="cite xref">RFC8032</a>]</span>, read strictly:<a href="#section-3.4.2-1" class="pilcrow">¶</a></p>
+<ol start="1" type="1" class="normal type-1" id="section-3.4.2-2">
+            <li id="section-3.4.2-2.1">It is 64 bytes, R || S.<a href="#section-3.4.2-2.1" class="pilcrow">¶</a>
 </li>
-          <li id="section-3.3-2.2">S is below L.<a href="#section-3.3-2.2" class="pilcrow">¶</a>
+            <li id="section-3.4.2-2.2">S is below L.<a href="#section-3.4.2-2.2" class="pilcrow">¶</a>
 </li>
-          <li id="section-3.3-2.3">R decodes to a point by the same rule as a key (y, with bit 255
-          cleared, below p; an x exists; x = 0 not with the sign bit set), but
-          without the order check, so R may have a small-order component; the
-          rule makes no exception for an R that is itself of small order.<a href="#section-3.3-2.3" class="pilcrow">¶</a>
+            <li id="section-3.4.2-2.3">R decodes to a point by the same rule as a key (y, with bit 255
+            cleared, below p; an x exists; x = 0 not with the sign bit set),
+            but without the order check, so R may have a small-order
+            component; the rule makes no exception for an R that is itself of
+            small order.<a href="#section-3.4.2-2.3" class="pilcrow">¶</a>
 </li>
-          <li id="section-3.3-2.4">With k = SHA-512(R || A || message) mod L, the cofactored
-          equation [8]([S]B - [k]A - R) is the neutral point. R and A in the
-          hash are the 32-byte encodings as they appear in the signature and
-          the record; the decoding rules make both canonical.<a href="#section-3.3-2.4" class="pilcrow">¶</a>
+            <li id="section-3.4.2-2.4">With k = SHA-512(R || A || message) mod L, the cofactored
+            equation [8]([S]B - [k]A - R) is the neutral point. R and A in the
+            hash are the 32-byte encodings as they appear in the signature and
+            the record; the decoding rules make both canonical.<a href="#section-3.4.2-2.4" class="pilcrow">¶</a>
 </li>
-        </ol>
-<p id="section-3.3-3">Every signature in this document is verified by this rule; see
-        <a href="#sec-strictness" class="auto internal xref">Section 11.6</a>.<a href="#section-3.3-3" class="pilcrow">¶</a></p>
+          </ol>
+<p id="section-3.4.2-3">Every suite 1 signature in this document is verified by this
+          rule; see <a href="#sec-strictness" class="auto internal xref">Section 11.7</a>.<a href="#section-3.4.2-3" class="pilcrow">¶</a></p>
 </section>
 </div>
 <div id="x25519">
-<section id="section-3.4">
-        <h3 id="name-the-same-key-seals">
-<a href="#section-3.4" class="section-number selfRef">3.4. </a><a href="#name-the-same-key-seals" class="section-name selfRef">The Same Key Seals</a>
-        </h3>
-<p id="section-3.4-1">The X25519 public key of an identity is its Ed25519 point in
-        Montgomery form, with y read from the 32 bytes with bit 255 cleared,
-        written as 32 bytes little-endian:<a href="#section-3.4-1" class="pilcrow">¶</a></p>
-<div class="alignLeft art-ascii-art art-text artwork" id="section-3.4-2">
+<section id="section-3.4.3">
+          <h4 id="name-the-same-key-seals">
+<a href="#section-3.4.3" class="section-number selfRef">3.4.3. </a><a href="#name-the-same-key-seals" class="section-name selfRef">The Same Key Seals</a>
+          </h4>
+<p id="section-3.4.3-1">The X25519 public key of a suite 1 identity is its Ed25519 point
+          in Montgomery form, with y read from the 32 bytes with bit 255
+          cleared, written as 32 bytes little-endian:<a href="#section-3.4.3-1" class="pilcrow">¶</a></p>
+<div class="alignLeft art-ascii-art art-text artwork" id="section-3.4.3-2">
 <pre>
 u = (1 + y) / (1 - y) mod p
-</pre><a href="#section-3.4-2" class="pilcrow">¶</a>
+</pre><a href="#section-3.4.3-2" class="pilcrow">¶</a>
 </div>
-<p id="section-3.4-3">A valid key is never the neutral point, so y is never 1 and the
-        division is defined.<a href="#section-3.4-3" class="pilcrow">¶</a></p>
-<p id="section-3.4-4">The X25519 secret is the first 32 bytes of SHA-512(seed), clamped as
-        in <span>[<a href="#RFC7748" class="cite xref">RFC7748</a>]</span>: clear the low 3 bits of byte 0, clear the
-        top bit of byte 31 and set its second-highest bit. For a valid key,
-        X25519(secret, 9) gives the same 32 bytes as the conversion above, so
-        a recipient may compute its own X25519 public key either way.<a href="#section-3.4-4" class="pilcrow">¶</a></p>
+<p id="section-3.4.3-3">A valid key is never the neutral point, so y is never 1 and the
+          division is defined.<a href="#section-3.4.3-3" class="pilcrow">¶</a></p>
+<p id="section-3.4.3-4">The X25519 secret is the first 32 bytes of SHA-512(seed), clamped
+          as in <span>[<a href="#RFC7748" class="cite xref">RFC7748</a>]</span>: clear the low 3 bits of byte 0,
+          clear the top bit of byte 31 and set its second-highest bit. For a
+          valid key, X25519(secret, 9) gives the same 32 bytes as the
+          conversion above, so a recipient may compute its own X25519 public
+          key either way.<a href="#section-3.4.3-4" class="pilcrow">¶</a></p>
+</section>
+</div>
 </section>
 </div>
 </section>
@@ -1922,7 +2086,7 @@ u = (1 + y) / (1 - y) mod p
 <pre>
 header    16   magic(8) version(1) flags(1) reserved(2)
                payloadLength(u32)
-hop      176   present only when in transit
+hop            present only when in transit (Section 6.2)
 payload        payloadLength bytes, to the end of the file
 </pre><a href="#section-4-1" class="pilcrow">¶</a>
 </div>
@@ -1935,7 +2099,7 @@ payload        payloadLength bytes, to the end of the file
 <pre>
 offset  size  field
      0     8  magic          89 46 4C 50 0D 0A 1A 0A
-     8     1  version        2
+     8     1  version        3
      9     1  flags          bit 0 = in transit, bit 1 = sealed
     10     2  reserved       zero
     12     4  payloadLength  u32
@@ -1944,8 +2108,8 @@ offset  size  field
 <ul class="normal">
 <li class="normal" id="section-4.1-2.1">Sealed requires in transit.<a href="#section-4.1-2.1" class="pilcrow">¶</a>
 </li>
-          <li class="normal" id="section-4.1-2.2">The file length <span class="bcp14">MUST</span> equal 16 + (176 if in
-          transit) + payloadLength.<a href="#section-4.1-2.2" class="pilcrow">¶</a>
+          <li class="normal" id="section-4.1-2.2">The file length <span class="bcp14">MUST</span> equal 16 + (the length of
+          the hop, if in transit) + payloadLength.<a href="#section-4.1-2.2" class="pilcrow">¶</a>
 </li>
         </ul>
 <p id="section-4.1-3">A reader checks, in this order:<a href="#section-4.1-3" class="pilcrow">¶</a></p>
@@ -1953,12 +2117,14 @@ offset  size  field
           <li id="section-4.1-4.1">at least 16 bytes and the magic;<a href="#section-4.1-4.1" class="pilcrow">¶</a>
 </li>
           <li id="section-4.1-4.2">the version, refusing any version it does not know as
-          unsupported;<a href="#section-4.1-4.2" class="pilcrow">¶</a>
+          unsupported (version 2 included);<a href="#section-4.1-4.2" class="pilcrow">¶</a>
 </li>
           <li id="section-4.1-4.3">no flag bits other than 0 and 1, sealed only with in transit, and
           "reserved" zero;<a href="#section-4.1-4.3" class="pilcrow">¶</a>
 </li>
-          <li id="section-4.1-4.4">the exact length.<a href="#section-4.1-4.4" class="pilcrow">¶</a>
+          <li id="section-4.1-4.4">if in transit, that a hop parses from offset 16 (<a href="#hop" class="auto internal xref">Section 6.2</a>);<a href="#section-4.1-4.4" class="pilcrow">¶</a>
+</li>
+          <li id="section-4.1-4.5">the exact length.<a href="#section-4.1-4.5" class="pilcrow">¶</a>
 </li>
         </ol>
 <p id="section-4.1-5">Anything else is malformed.<a href="#section-4.1-5" class="pilcrow">¶</a></p>
@@ -1970,9 +2136,9 @@ offset  size  field
 <a href="#section-4.2" class="section-number selfRef">4.2. </a><a href="#name-three-states" class="section-name selfRef">Three States</a>
         </h3>
 <span id="name-file-states"></span><div id="state-table">
-<table class="center" id="table-3">
+<table class="center" id="table-4">
           <caption>
-<a href="#table-3" class="selfRef">Table 3</a>:
+<a href="#table-4" class="selfRef">Table 4</a>:
 <a href="#name-file-states" class="selfRef">File States</a>
           </caption>
 <thead>
@@ -1996,7 +2162,7 @@ offset  size  field
             <tr>
               <td class="text-left" rowspan="1" colspan="1">in transit, sealed</td>
               <td class="text-left" rowspan="1" colspan="1">0x03</td>
-              <td class="text-left" rowspan="1" colspan="1">ephemeralKey(32) || ciphertext || tag(16)</td>
+              <td class="text-left" rowspan="1" colspan="1">the deflated state, sealed under the suite of the hop's "to" (<a href="#sealing" class="auto internal xref">Section 5</a>)</td>
             </tr>
           </tbody>
         </table>
@@ -2017,10 +2183,12 @@ offset  size  field
         (<a href="#state" class="auto internal xref">Section 6</a>): a byte left over after the volume is
         malformed.<a href="#section-4.3-2" class="pilcrow">¶</a></p>
 <p id="section-4.3-3">A reader <span class="bcp14">MUST</span> bound how much it inflates by its own
-        ceiling on hops (<a href="#known-chain-length" class="auto internal xref">Appendix B</a>) and the volume's
-        limits (<a href="#volume" class="auto internal xref">Section 6.6</a>). The generating implementation does
-        this by reading the state from the inflating stream as it goes: it
-        refuses a hopCount above its ceiling before reading any hop, a
+        ceilings on hops (<a href="#known-chain-length" class="auto internal xref">Appendix B</a>) and the
+        volume's limits (<a href="#volume" class="auto internal xref">Section 6.6</a>). The generating
+        implementation does this by reading the state from the inflating
+        stream as it goes: it refuses a hopCount above its ceiling before
+        reading any hop, a key, signature or stamp longer than 16,384 bytes
+        before reading it, hops that add up to more than 64 MiB, a
         readmeLength above 1,474,560 before reading the README, and a running
         total of README and data lengths above 1,474,560 before reading that
         attachment's data; after the volume it inflates at most one more byte,
@@ -2040,45 +2208,51 @@ offset  size  field
       <h2 id="name-sealing">
 <a href="#section-5" class="section-number selfRef">5. </a><a href="#name-sealing" class="section-name selfRef">Sealing</a>
       </h2>
-<div class="lang-pseudocode sourcecode" id="section-5-1">
+<p id="section-5-1">A sealed disk is sealed under the suite of its hop's "to" key, the
+      key it is sealed to. A recipient opens it with its own secret key under
+      that same suite. Each suite defines its sealing; this section defines
+      suite 1's. Whatever the suite, the associated data is the header and the
+      hop exactly as they appear in the file, so an envelope cannot be moved
+      onto another payload.<a href="#section-5-1" class="pilcrow">¶</a></p>
+<div class="lang-pseudocode sourcecode" id="section-5-2">
 <pre>
+Suite 1:
+
 ephemeral       = fresh X25519 key pair
 recipientX      = X25519 public key of the recipient
-                  (Section 3.4)
+                  (Section 3.4.3)
 shared          = X25519(ephemeral.secret, recipientX)
                   refuse if all zero
 key             = HKDF-SHA256(ikm  = shared,
                               salt = ephemeral.public || recipientX,
-                              info = "floppynet/seal/v2"
+                              info = "floppynet/seal/v3"
                                      (17 bytes, no zero byte),
                               length = 32)
 ciphertext||tag = ChaCha20-Poly1305(key,
                               nonce = 12 zero bytes,
-                              aad   = header(16) || hop(176),
+                              aad   = header(16) || hop,
                               plaintext = deflated state)
 payload         = ephemeral.public(32) || ciphertext || tag(16)
-</pre><a href="#section-5-1" class="pilcrow">¶</a>
+</pre><a href="#section-5-2" class="pilcrow">¶</a>
 </div>
-<p id="section-5-2">A sender <span class="bcp14">MUST</span> refuse to seal if "shared" is all
-      zero.<a href="#section-5-2" class="pilcrow">¶</a></p>
-<p id="section-5-3">The recipient computes shared = X25519(own X25519 secret,
+<p id="section-5-3">A sender <span class="bcp14">MUST</span> refuse to seal if "shared" is all
+      zero.<a href="#section-5-3" class="pilcrow">¶</a></p>
+<p id="section-5-4">The recipient computes shared = X25519(own X25519 secret,
       ephemeral.public), <span class="bcp14">MUST</span> refuse it if all zero, and derives
       the same key with the same salt. In the salt, ephemeral.public is the
       32 bytes exactly as they appear in the payload, before the masking of
-      the top bit that X25519 applies when it decodes them.<a href="#section-5-3" class="pilcrow">¶</a></p>
-<p id="section-5-4">On the recipient's side, an all-zero shared secret is refused in the
+      the top bit that X25519 applies when it decodes them.<a href="#section-5-4" class="pilcrow">¶</a></p>
+<p id="section-5-5">On the recipient's side, an all-zero shared secret is refused in the
       same way as a payload whose tag does not verify: the payload does not
-      open for this key.<a href="#section-5-4" class="pilcrow">¶</a></p>
-<p id="section-5-5">A sealed payload shorter than 48 bytes is malformed. This is found
-      when the payload is opened (<a href="#reading-order" class="auto internal xref">Section 8.2</a>).<a href="#section-5-5" class="pilcrow">¶</a></p>
-<p id="section-5-6">The ephemeral public key is decoded as <span>[<a href="#RFC7748" class="cite xref">RFC7748</a>]</span>
+      open for this key.<a href="#section-5-5" class="pilcrow">¶</a></p>
+<p id="section-5-6">A suite 1 sealed payload shorter than 48 bytes is malformed. This is
+      found when the payload is opened (<a href="#reading-order" class="auto internal xref">Section 8.2</a>).<a href="#section-5-6" class="pilcrow">¶</a></p>
+<p id="section-5-7">The ephemeral public key is decoded as <span>[<a href="#RFC7748" class="cite xref">RFC7748</a>]</span>
       specifies for X25519 inputs: the top bit of the last byte is masked,
-      and a value of u at or above p is accepted.<a href="#section-5-6" class="pilcrow">¶</a></p>
-<p id="section-5-7">The header in the associated data already holds payloadLength, which
-      is the deflated length plus 48, known before encrypting.<a href="#section-5-7" class="pilcrow">¶</a></p>
-<p id="section-5-8">The key is used once, so the fixed nonce is safe. The header and hop
-      are associated data, so an envelope cannot be moved onto another
-      payload.<a href="#section-5-8" class="pilcrow">¶</a></p>
+      and a value of u at or above p is accepted.<a href="#section-5-7" class="pilcrow">¶</a></p>
+<p id="section-5-8">The header in the associated data already holds payloadLength, which
+      is the deflated length plus 48, known before encrypting.<a href="#section-5-8" class="pilcrow">¶</a></p>
+<p id="section-5-9">The key is used once, so the fixed nonce is safe.<a href="#section-5-9" class="pilcrow">¶</a></p>
 </section>
 </div>
 <div id="state">
@@ -2089,61 +2263,71 @@ payload         = ephemeral.public(32) || ciphertext || tag(16)
 <p id="section-6-1">The payload, once opened and inflated:<a href="#section-6-1" class="pilcrow">¶</a></p>
 <div class="alignLeft art-ascii-art art-text artwork" id="section-6-2">
 <pre>
-genesis     120
+genesis           Section 6.1
 hopCount      4   u32
-hops        304 each, oldest first: hop(176) || details(128)
+hops              hopCount of them, oldest first, each a hop
+                  (Section 6.2) followed by its details (128)
 details     128   only in transit: the envelope's hop's details
-label   307,328
-volume          variable, to the end
+label             Section 6.5
+volume            variable, to the end
 </pre><a href="#section-6-2" class="pilcrow">¶</a>
 </div>
-<p id="section-6-3">For a disk in transit, "hops" are the hops before the one on the
+<p id="section-6-3">Every record says its own length through its keys, signatures and
+      stamp, so a reader reads the state front to back with no other
+      lengths.<a href="#section-6-3" class="pilcrow">¶</a></p>
+<p id="section-6-4">For a disk in transit, "hops" are the hops before the one on the
       envelope, and "details" are the envelope's hop's details. The recipient
       appends the envelope's hop with those details on receipt. A disk at rest
-      holds all its hops and has no separate "details".<a href="#section-6-3" class="pilcrow">¶</a></p>
+      holds all its hops and has no separate "details".<a href="#section-6-4" class="pilcrow">¶</a></p>
 <div id="genesis">
 <section id="section-6.1">
-        <h3 id="name-genesis-120-bytes">
-<a href="#section-6.1" class="section-number selfRef">6.1. </a><a href="#name-genesis-120-bytes" class="section-name selfRef">Genesis (120 Bytes)</a>
+        <h3 id="name-genesis">
+<a href="#section-6.1" class="section-number selfRef">6.1. </a><a href="#name-genesis" class="section-name selfRef">Genesis</a>
         </h3>
 <div class="alignLeft art-ascii-art art-text artwork" id="section-6.1-1">
 <pre>
-offset  field      size
-     0  maker        32
-    32  random       16
-    48  time          8
-    56  signature    64   by maker over
-                          tag("floppynet/genesis/v1") || bytes 0..56
+field      size        suite 1
+maker      key         35
+random     16          16
+time       8           8
+signature  signature   66   by maker over
+                            tag("floppynet/genesis/v3") ||
+                            every byte of the record before it
+                       ---
+                       125
 </pre><a href="#section-6.1-1" class="pilcrow">¶</a>
 </div>
-<p id="section-6.1-2">The disk ID is SHA-256(genesis), over all 120 bytes. Making a disk
-        is free.<a href="#section-6.1-2" class="pilcrow">¶</a></p>
+<p id="section-6.1-2">The disk ID is SHA-256(genesis), over the whole record. Making a
+        disk is free.<a href="#section-6.1-2" class="pilcrow">¶</a></p>
 </section>
 </div>
 <div id="hop">
 <section id="section-6.2">
-        <h3 id="name-hop-176-bytes">
-<a href="#section-6.2" class="section-number selfRef">6.2. </a><a href="#name-hop-176-bytes" class="section-name selfRef">Hop (176 Bytes)</a>
+        <h3 id="name-hop">
+<a href="#section-6.2" class="section-number selfRef">6.2. </a><a href="#name-hop" class="section-name selfRef">Hop</a>
         </h3>
 <div class="alignLeft art-ascii-art art-text artwork" id="section-6.2-1">
 <pre>
-offset  field       size
-     0  from          32
-    32  to            32
-    64  commitment    32   SHA-256(tag("floppynet/details/v2") ||
-                                   details), over the hop's
-                           128-byte details (Section 6.3)
-    96  time           8   sender's claim
-   104  nonce          8   the stamp
-   112  signature     64   by from over
-                           tag("floppynet/hop/v2") || bytes 0..112
+field       size        suite 1, stamp kind 1
+from        key         35
+to          key         35
+commitment  32          32   SHA-256(tag("floppynet/details/v3")
+                                     || details), over the hop's
+                                     128-byte details (Section 6.3)
+time        8           8    sender's claim
+stamp       stamp       17   Section 6.4
+signature   signature   66   by from over
+                             tag("floppynet/hop/v3") ||
+                             every byte of the hop before it
+                        ---
+                        193
 </pre><a href="#section-6.2-1" class="pilcrow">¶</a>
 </div>
-<p id="section-6.2-2">A hop's hash is SHA-256 of all 176 bytes. "to" may equal
-        "from".<a href="#section-6.2-2" class="pilcrow">¶</a></p>
-<p id="section-6.2-3">A sender makes the details, fills in the hop up to the nonce, finds
-        a nonce that makes the stamp valid (<a href="#stamp" class="auto internal xref">Section 6.4</a>), and then
-        signs. The nonce is any 8 bytes; checkers only hash them.<a href="#section-6.2-3" class="pilcrow">¶</a></p>
+<p id="section-6.2-2">A hop's hash is SHA-256 of the whole hop. "to" may equal "from",
+        and the two may be of different suites.<a href="#section-6.2-2" class="pilcrow">¶</a></p>
+<p id="section-6.2-3">A sender makes the details, fills in the hop up to the stamp,
+        finds a stamp that is valid (<a href="#stamp" class="auto internal xref">Section 6.4</a>), and then
+        signs.<a href="#section-6.2-3" class="pilcrow">¶</a></p>
 </section>
 </div>
 <div id="details">
@@ -2158,8 +2342,8 @@ offset  field       size
     32  prev          32   hash of the previous hop, or the
                            disk ID for the first hop
     64  volumeHash    32   SHA-256 of the serialized volume as sent
-    96  labelHash     32   SHA-256 of the whole 307,328-byte label
-                           record as sent
+    96  labelHash     32   SHA-256 of the whole label record as
+                           sent
 </pre><a href="#section-6.3-1" class="pilcrow">¶</a>
 </div>
 <p id="section-6.3-2">The details say which disk state the hop hands over. The hop
@@ -2176,72 +2360,112 @@ offset  field       size
         <h3 id="name-stamp">
 <a href="#section-6.4" class="section-number selfRef">6.4. </a><a href="#name-stamp" class="section-name selfRef">Stamp</a>
         </h3>
-<p id="section-6.4-1">Sending costs compute, so that bulk sending is not free.<a href="#section-6.4-1" class="pilcrow">¶</a></p>
+<p id="section-6.4-1">Sending costs compute, so that bulk sending is not free. A stamp
+        says how it was made, so that the cost can change without changing
+        the format:<a href="#section-6.4-1" class="pilcrow">¶</a></p>
 <div class="lang-pseudocode sourcecode" id="section-6.4-2">
 <pre>
-h = Argon2id(password = hop bytes 0..112, the nonce included,
-             salt     = "floppynet-stamp2"
+stamp = kind(1) || length(u16) || bytes(length)
+</pre><a href="#section-6.4-2" class="pilcrow">¶</a>
+</div>
+<p id="section-6.4-3">Stamp kinds are numbered like suites: 0 and 255 are reserved and
+        never valid, and a kind is added by a revision of this document. A
+        reader parsing a stamp refuses kind 0 and kind 255 as malformed,
+        checks the length and fields of a kind it implements, and takes the
+        bytes of a kind it does not implement as they are. Checking a stamp
+        of a kind it does not implement is unsupported.<a href="#section-6.4-3" class="pilcrow">¶</a></p>
+<p id="section-6.4-4">Kind 1 is Argon2id <span>[<a href="#RFC9106" class="cite xref">RFC9106</a>]</span>, version 0x13:<a href="#section-6.4-4" class="pilcrow">¶</a></p>
+<div class="lang-pseudocode sourcecode" id="section-6.4-5">
+<pre>
+kind 1 bytes (14):
+  memory   4   u32, KiB, at least 8
+  passes   1   at least 1
+  bits     1   leading zero bits required
+  nonce    8   any 8 bytes
+
+h = Argon2id(password = every byte of the hop from its start
+                        through the nonce,
+             salt     = "floppynet-stamp3"
                         (16 bytes, no zero byte),
-             memory   = 32,768 KiB,
-             passes   = 1,
+             memory   = memory KiB,
+             passes   = passes,
              lanes    = 1,
              output   = 32 bytes,
              no secret, no associated data, version 0x13)
-</pre><a href="#section-6.4-2" class="pilcrow">¶</a>
+</pre><a href="#section-6.4-5" class="pilcrow">¶</a>
 </div>
-<p id="section-6.4-3">In the terms of <span>[<a href="#RFC9106" class="cite xref">RFC9106</a>]</span>, the hop bytes are the
-        message P and "floppynet-stamp2" is the nonce S; the optional secret
+<p id="section-6.4-6">A kind 1 stamp whose length is not 14, whose memory is below 8 or
+        whose passes is 0 is malformed.<a href="#section-6.4-6" class="pilcrow">¶</a></p>
+<p id="section-6.4-7">In the terms of <span>[<a href="#RFC9106" class="cite xref">RFC9106</a>]</span>, the hop bytes are the
+        message P and "floppynet-stamp3" is the nonce S; the optional secret
         value K and associated data X are empty. Some Argon2 libraries name
-        their password argument "secret"; that argument takes P.<a href="#section-6.4-3" class="pilcrow">¶</a></p>
-<p id="section-6.4-4">The stamp is valid if h begins with at least 5 zero bits, counted
-        from the most significant bit of byte 0. A sender tries nonces until it
-        is; a checker computes one hash. The stamp is bound to this disk state,
-        this sender and this recipient, because the hashed bytes hold the
-        sender, the recipient and the commitment to the details.<a href="#section-6.4-4" class="pilcrow">¶</a></p>
-<p id="section-6.4-5">The memory size and the bit count are provisional values: they
-        have not been tuned for real phones. A memory-hard stamp costs the
+        their password argument "secret"; that argument takes P.<a href="#section-6.4-7" class="pilcrow">¶</a></p>
+<p id="section-6.4-8">The stamp is valid if h begins with at least "bits" zero bits,
+        counted from the most significant bit of byte 0. A sender tries
+        nonces until it is; a checker computes one hash. The hashed bytes hold
+        the sender, the recipient, the commitment to the details and the
+        stamp's own parameters, so a stamp is bound to this disk state, this
+        sender and this recipient, and cannot claim more work than was
+        done.<a href="#section-6.4-8" class="pilcrow">¶</a></p>
+<p id="section-6.4-9">Each recipient sets a minimum it accepts for the envelope's stamp
+        (<a href="#receiving" class="auto internal xref">Section 8.4</a>), and a ceiling, since checking a stamp
+        costs the checker one evaluation at the stamp's own parameters. The
+        RECOMMENDED minimum is kind 1 with 32,768 KiB, 1 pass and 5 bits, and
+        senders <span class="bcp14">SHOULD</span> use at least that. A stamp meets a kind
+        1 minimum when its memory, passes and bits are each at least the
+        minimum's. The generating implementation uses the recommended minimum
+        for both, and refuses as too costly any stamp above 1,048,576 KiB or
+        16 passes. These values are provisional: they have not been tuned for
+        real phones, and raising them later is a change to readers' and
+        senders' settings, not to the format. A memory-hard stamp costs the
         checker one hash too, so checking is only 2^bits times cheaper than
-        sending.<a href="#section-6.4-5" class="pilcrow">¶</a></p>
-<p id="section-6.4-6">How a sender searches for a nonce is its own business. The
+        sending.<a href="#section-6.4-9" class="pilcrow">¶</a></p>
+<p id="section-6.4-10">How a sender searches for a nonce is its own business. The
         generating implementation starts from 8 random bytes and counts, as a
         little-endian 64-bit integer that wraps. A counter has to carry
         through all 8 bytes: one confined to a single byte allows 256 tries,
         and with 5 bits required roughly one send in 3,400 needs more than
-        that.<a href="#section-6.4-6" class="pilcrow">¶</a></p>
+        that.<a href="#section-6.4-10" class="pilcrow">¶</a></p>
 </section>
 </div>
 <div id="label">
 <section id="section-6.5">
-        <h3 id="name-label-307328-bytes">
-<a href="#section-6.5" class="section-number selfRef">6.5. </a><a href="#name-label-307328-bytes" class="section-name selfRef">Label (307,328 Bytes)</a>
+        <h3 id="name-label">
+<a href="#section-6.5" class="section-number selfRef">6.5. </a><a href="#name-label" class="section-name selfRef">Label</a>
         </h3>
 <div class="alignLeft art-ascii-art art-text artwork" id="section-6.5-1">
 <pre>
-pixels    307,200   320 x 320, 3 bytes (R, G, B) a pixel,
-                    left to right, rows top to bottom
-setter         32
-setAt          32   the chain tip the setter held the disk under
-signature      64   by setter over
-                    tag("floppynet/label/v1") || diskId ||
-                    setAt || SHA-256(pixels)
+field      size        suite 1
+pixels     307,200     320 x 320, 3 bytes (R, G, B) a pixel,
+                       left to right, rows top to bottom
+setter     key         35
+setAt      32          32   the chain tip the setter held the
+                            disk under
+signature  signature   66   by setter over
+                            tag("floppynet/label/v3") || diskId
+                            || setter || setAt || SHA-256(pixels)
+                       -------
+                       307,333
 </pre><a href="#section-6.5-1" class="pilcrow">¶</a>
 </div>
-<p id="section-6.5-2">"setAt" is the disk ID if the maker set the label before any hop,
+<p id="section-6.5-2">In the signed bytes, "setter" is the setter's whole key encoding
+        (<a href="#encodings" class="auto internal xref">Section 3.2</a>).<a href="#section-6.5-2" class="pilcrow">¶</a></p>
+<p id="section-6.5-3">"setAt" is the disk ID if the maker set the label before any hop,
         otherwise the hash of a hop that delivered the disk to the setter.
         A writer sets it to the tip at the time the label is set. Validity
         (<a href="#valid-floppy" class="auto internal xref">Section 8.3</a>, rules 3 and 4) accepts any hop whose
         "to" is the setter, provided every later hop carries the label
-        unchanged.<a href="#section-6.5-2" class="pilcrow">¶</a></p>
-<p id="section-6.5-3">Every disk has a signed label from the start. Making a disk sets
+        unchanged.<a href="#section-6.5-3" class="pilcrow">¶</a></p>
+<p id="section-6.5-4">Every disk has a signed label from the start. Making a disk sets
         its first label: the maker is the setter and setAt is the disk ID. Its
         pixels are the maker's choice; the generating implementation makes a
-        blank one, every byte FF (white). There is no unset label.<a href="#section-6.5-3" class="pilcrow">¶</a></p>
-<p id="section-6.5-4">The pixels are the flat wraparound sticker of a 3.5-inch
-        floppy:<a href="#section-6.5-4" class="pilcrow">¶</a></p>
+        blank one, every byte FF (white). There is no unset label.<a href="#section-6.5-4" class="pilcrow">¶</a></p>
+<p id="section-6.5-5">The pixels are the flat wraparound sticker of a 3.5-inch
+        floppy:<a href="#section-6.5-5" class="pilcrow">¶</a></p>
 <span id="name-label-bands"></span><div id="label-bands">
-<table class="center" id="table-4">
+<table class="center" id="table-5">
           <caption>
-<a href="#table-4" class="selfRef">Table 4</a>:
+<a href="#table-5" class="selfRef">Table 5</a>:
 <a href="#name-label-bands" class="selfRef">Label Bands</a>
           </caption>
 <thead>
@@ -2270,14 +2494,14 @@ signature      64   by setter over
           </tbody>
         </table>
 </div>
-<p id="section-6.5-6">The front is upright at the bottom of the image. The edge and flap
+<p id="section-6.5-7">The front is upright at the bottom of the image. The edge and flap
         continue upward from it, as the sticker does before it is folded
-        over. The format does not name a colour space for the pixels.<a href="#section-6.5-6" class="pilcrow">¶</a></p>
-<p id="section-6.5-7">There is one label operation: set. Drawing on a label is, at this
+        over. The format does not name a colour space for the pixels.<a href="#section-6.5-7" class="pilcrow">¶</a></p>
+<p id="section-6.5-8">There is one label operation: set. Drawing on a label is, at this
         level, peeling it off and sticking on an edited copy. A label is always
         attributed whole to the key that last set it. Only the holder sets a
         label, and the holder sets it at the current tip. This is a rule for
-        writers; readers check rules 3 and 4 of <a href="#valid-floppy" class="auto internal xref">Section 8.3</a>.<a href="#section-6.5-7" class="pilcrow">¶</a></p>
+        writers; readers check rules 3 and 4 of <a href="#valid-floppy" class="auto internal xref">Section 8.3</a>.<a href="#section-6.5-8" class="pilcrow">¶</a></p>
 </section>
 </div>
 <div id="volume">
@@ -2361,9 +2585,9 @@ then per attachment, in ascending order of name bytes:
         </h3>
 <p id="section-7.1-1">A reader <span class="bcp14">MUST</span> show:<a href="#section-7.1-1" class="pilcrow">¶</a></p>
 <span id="name-rtf-a-reader-shows"></span><div id="rtf-shown">
-<table class="center" id="table-5">
+<table class="center" id="table-6">
           <caption>
-<a href="#table-5" class="selfRef">Table 5</a>:
+<a href="#table-6" class="selfRef">Table 6</a>:
 <a href="#name-rtf-a-reader-shows" class="selfRef">RTF a Reader Shows</a>
           </caption>
 <thead>
@@ -2649,10 +2873,13 @@ then per attachment, in ascending order of name bytes:
 <a href="#section-8.2" class="section-number selfRef">8.2. </a><a href="#name-parsing-comes-first" class="section-name selfRef">Parsing Comes First</a>
         </h3>
 <p id="section-8.2-1">A file is parsed before anything in it is verified. Parsing covers
-        the header checks (<a href="#header" class="auto internal xref">Section 4.1</a>), the length of every
-        record, every key (<a href="#valid-key" class="auto internal xref">Section 3.2</a>), the hopCount against
-        the reader's ceiling, the inflation rules (<a href="#deflate" class="auto internal xref">Section 4.3</a>),
-        and every limit and rule of the volume and README (<a href="#volume" class="auto internal xref">Section 6.6</a>, <a href="#readme" class="auto internal xref">Section 7</a>). A file that fails any of
+        the header checks (<a href="#header" class="auto internal xref">Section 4.1</a>), the length and fields of
+        every record, every key and signature encoding (<a href="#encodings" class="auto internal xref">Section 3.2</a>), every key of a suite the reader implements
+        (for suite 1, <a href="#valid-key" class="auto internal xref">Section 3.4.1</a>), every stamp's kind and
+        fields (<a href="#stamp" class="auto internal xref">Section 6.4</a>), the hopCount and the reader's other
+        ceilings, the inflation rules (<a href="#deflate" class="auto internal xref">Section 4.3</a>), and every
+        limit and rule of the volume and README (<a href="#volume" class="auto internal xref">Section 6.6</a>,
+        <a href="#readme" class="auto internal xref">Section 7</a>). A file that fails any of
         these while being read is malformed, and is refused before any
         signature or stamp is checked. The ordered checks in <a href="#valid-floppy" class="auto internal xref">Section 8.3</a> and <a href="#receiving" class="auto internal xref">Section 8.4</a> apply to a file
         that parses; the order fixes which failure is reported when there is
@@ -2669,14 +2896,18 @@ then per attachment, in ascending order of name bytes:
         </h3>
 <p id="section-8.3-1">A disk is valid when all of the following hold. Rule 5 is checked
         while parsing (<a href="#reading-order" class="auto internal xref">Section 8.2</a>); a reader checks the
-        others in this order:<a href="#section-8.3-1" class="pilcrow">¶</a></p>
+        others in this order, and the first that fails says why the disk is
+        refused. A signature by a key of a suite the reader does not
+        implement, or a stamp of a kind it does not implement, makes the disk
+        unsupported at the point where the rule would verify it.<a href="#section-8.3-1" class="pilcrow">¶</a></p>
 <ol start="1" type="1" class="normal type-1" id="section-8.3-2">
           <li id="section-8.3-2.1">The genesis signature verifies.<a href="#section-8.3-2.1" class="pilcrow">¶</a>
 </li>
           <li id="section-8.3-2.2">For each hop in order: its "commitment" equals the hash of its
           details; the details' "prev" equals the hash of the hop before it
           (the disk ID for the first); "from" equals the holder at that point;
-          the signature verifies; the stamp is valid (subject to <a href="#stamp-checking" class="auto internal xref">Section 8.5</a>).<a href="#section-8.3-2.2" class="pilcrow">¶</a>
+          the signature verifies; the stamp is valid at the parameters it
+          states (subject to <a href="#stamp-checking" class="auto internal xref">Section 8.5</a>).<a href="#section-8.3-2.2" class="pilcrow">¶</a>
 </li>
           <li id="section-8.3-2.3">setAt is the disk ID or the hash of a hop in the chain; the
           label signature verifies; and the setter is the maker if setAt is
@@ -2709,12 +2940,14 @@ then per attachment, in ascending order of name bytes:
 <ol start="1" type="1" class="normal type-1" id="section-8.4-2">
           <li id="section-8.4-2.1">The header and the envelope's hop parse (<a href="#reading-order" class="auto internal xref">Section 8.2</a>), and the file is in transit.<a href="#section-8.4-2.1" class="pilcrow">¶</a>
 </li>
-          <li id="section-8.4-2.2">The envelope's hop is addressed to the recipient's key, its
-          signature verifies, and its stamp is valid.<a href="#section-8.4-2.2" class="pilcrow">¶</a>
+          <li id="section-8.4-2.2">The envelope's hop is addressed to the recipient's key; its
+          signature verifies; its stamp meets the recipient's minimum and is
+          within its ceiling (<a href="#stamp" class="auto internal xref">Section 6.4</a>); and the stamp is
+          valid.<a href="#section-8.4-2.2" class="pilcrow">¶</a>
 </li>
-          <li id="section-8.4-2.3">The payload is opened (unsealed if sealed, <a href="#sealing" class="auto internal xref">Section 5</a>): a sealed payload shorter than 48 bytes is
-          malformed, and one that does not open for the recipient's key is
-          refused. The state is inflated and parsed.<a href="#section-8.4-2.3" class="pilcrow">¶</a>
+          <li id="section-8.4-2.3">The payload is opened (unsealed if sealed, <a href="#sealing" class="auto internal xref">Section 5</a>): a sealed payload too short for its suite (48
+          bytes for suite 1) is malformed, and one that does not open for the
+          recipient's key is refused. The state is inflated and parsed.<a href="#section-8.4-2.3" class="pilcrow">¶</a>
 </li>
           <li id="section-8.4-2.4">The carried disk is a valid disk (<a href="#valid-floppy" class="auto internal xref">Section 8.3</a>, rules 1 to 4).<a href="#section-8.4-2.4" class="pilcrow">¶</a>
 </li>
@@ -2736,7 +2969,10 @@ then per attachment, in ascending order of name bytes:
 <p id="section-8.5-1">Checking every stamp in the chain is the default. A reader
         <span class="bcp14">MAY</span> check only the envelope's, which is the one paid to
         reach it, and <span class="bcp14">MAY</span> skip stamps when reloading disks it
-        already checked.<a href="#section-8.5-1" class="pilcrow">¶</a></p>
+        already checked. Stamps in the chain are checked at the parameters
+        they state, not against the reader's minimum, since a minimum can
+        rise after a hop was made; a reader skips any whose parameters are
+        above its ceiling.<a href="#section-8.5-1" class="pilcrow">¶</a></p>
 </section>
 </div>
 <div id="fork">
@@ -2748,7 +2984,7 @@ then per attachment, in ascending order of name bytes:
         signed by the same "from" and each matching its details, prove that key
         signed the disk over twice. The two hops with their details are the
         whole proof: stamps play no part in it, and "different" means that the
-        176 bytes of the hops differ. Forks cannot be prevented, since that would need
+        bytes of the hops differ. Forks cannot be prevented, since that would need
         everyone to agree on one history. They can only be shown. What to do on finding
         one is the application's business.<a href="#section-8.6-1" class="pilcrow">¶</a></p>
 </section>
@@ -2846,9 +3082,9 @@ colour = palette[diskId[0] mod 10]
 </pre><a href="#section-10.1-2" class="pilcrow">¶</a>
 </div>
 <span id="name-shell-palette"></span><div id="palette">
-<table class="center" id="table-6">
+<table class="center" id="table-7">
           <caption>
-<a href="#table-6" class="selfRef">Table 6</a>:
+<a href="#table-7" class="selfRef">Table 7</a>:
 <a href="#name-shell-palette" class="selfRef">Shell Palette</a>
           </caption>
 <thead>
@@ -2954,7 +3190,8 @@ colour = palette[diskId[0] mod 10]
 <a href="#section-11.1" class="section-number selfRef">11.1. </a><a href="#name-what-a-carrier-sees" class="section-name selfRef">What a Carrier Sees</a>
         </h3>
 <p id="section-11.1-1">On a sealed disk, a carrier sees the sender's key, the recipient's
-        key, the claimed time, the nonce, the commitment, and the file size.
+        key and their suites, the claimed time, the stamp, the commitment, and
+        the file size.
         The hop's details, the label, the contents and all earlier history are
         inside the seal. The commitment hides the details behind a fresh
         random salt, so a carrier cannot check a guess at the contents
@@ -2971,9 +3208,9 @@ colour = palette[diskId[0] mod 10]
         <h3 id="name-sealing-2">
 <a href="#section-11.2" class="section-number selfRef">11.2. </a><a href="#name-sealing-2" class="section-name selfRef">Sealing</a>
         </h3>
-<p id="section-11.2-1">Sealing uses a fresh ephemeral X25519 key per file, so each derived
-        key encrypts exactly one plaintext and the all-zero nonce is never
-        reused under a key. The header and hop are authenticated as associated
+<p id="section-11.2-1">Suite 1 sealing uses a fresh ephemeral X25519 key per file, so each
+        derived key encrypts exactly one plaintext and the all-zero nonce is
+        never reused under a key. The header and hop are authenticated as associated
         data, so an envelope cannot be moved onto another payload. A shared
         secret of all zeros, which results from a small-order input, is
         refused on both sides.<a href="#section-11.2-1" class="pilcrow">¶</a></p>
@@ -3006,138 +3243,166 @@ colour = palette[diskId[0] mod 10]
         If it did arrive, a later send from the old tip is a fork.<a href="#section-11.3-2" class="pilcrow">¶</a></p>
 </section>
 </div>
-<div id="sec-keysub">
+<div id="sec-suites">
 <section id="section-11.4">
-        <h3 id="name-key-substitution">
-<a href="#section-11.4" class="section-number selfRef">11.4. </a><a href="#name-key-substitution" class="section-name selfRef">Key Substitution</a>
+        <h3 id="name-suites-3">
+<a href="#section-11.4" class="section-number selfRef">11.4. </a><a href="#name-suites-3" class="section-name selfRef">Suites</a>
         </h3>
-<p id="section-11.4-1">Names come from a key exchange outside the format. If someone swaps
+<p id="section-11.4-1">Nothing about a suite is negotiated. A key names its suite in every
+        record and in its text, the key text's checksum and every signature
+        cover that number, and a signature is verified only under the suite of
+        the key that made it. A suite cannot be changed in transit without
+        changing the key, which makes it a different key.<a href="#section-11.4-1" class="pilcrow">¶</a></p>
+<p id="section-11.4-2">A disk's history is only as strong as the weakest suite in its
+        chain. Anyone who could forge signatures for a suite could sign a hop
+        as any earlier holder whose key is of that suite, and so fork the disk
+        from that point. Moving to a new suite protects hops signed from then
+        on, not the hops already in a chain.<a href="#section-11.4-2" class="pilcrow">¶</a></p>
+<p id="section-11.4-3">Moving to a new suite means a new key, which is a new identity:
+        the format has no statement that ties an old key to a new one.
+        Contacts add the new key as they would any key.<a href="#section-11.4-3" class="pilcrow">¶</a></p>
+</section>
+</div>
+<div id="sec-keysub">
+<section id="section-11.5">
+        <h3 id="name-key-substitution">
+<a href="#section-11.5" class="section-number selfRef">11.5. </a><a href="#name-key-substitution" class="section-name selfRef">Key Substitution</a>
+        </h3>
+<p id="section-11.5-1">Names come from a key exchange outside the format. If someone swaps
         a public key on its way to a user, that user seals disks to the
         substitute and accepts disks signed by it under the name they gave it.
         Protecting that exchange is out of scope for this document. A disk
         from a key the reader does not know can be recognized as such, because
-        the outside of every file in transit shows the sender's key.<a href="#section-11.4-1" class="pilcrow">¶</a></p>
+        the outside of every file in transit shows the sender's key.<a href="#section-11.5-1" class="pilcrow">¶</a></p>
 </section>
 </div>
 <div id="sec-stamps">
-<section id="section-11.5">
+<section id="section-11.6">
         <h3 id="name-stamps-as-a-cost">
-<a href="#section-11.5" class="section-number selfRef">11.5. </a><a href="#name-stamps-as-a-cost" class="section-name selfRef">Stamps as a Cost</a>
+<a href="#section-11.6" class="section-number selfRef">11.6. </a><a href="#name-stamps-as-a-cost" class="section-name selfRef">Stamps as a Cost</a>
         </h3>
-<p id="section-11.5-1">The stamp makes each hop cost a few seconds of memory-hard compute,
+<p id="section-11.6-1">The stamp makes each hop cost a few seconds of memory-hard compute,
         so that bulk sending is not economical. It does not authenticate
         anyone and does not stop a determined sender; it only prices sending.
-        The parameters (<a href="#stamp" class="auto internal xref">Section 6.4</a>) are provisional.<a href="#section-11.5-1" class="pilcrow">¶</a></p>
-<p id="section-11.5-2">Because the stamp is memory-hard, checking one also costs one
-        Argon2id evaluation with 32 MiB of memory. A disk with a long chain
-        costs its reader one such evaluation per hop if every stamp is
-        checked. Readers bound this with their own ceiling on chain length
-        and <span class="bcp14">MAY</span> check only the envelope's stamp (<a href="#stamp-checking" class="auto internal xref">Section 8.5</a>). A recipient checks the envelope's
+        The recommended parameters (<a href="#stamp" class="auto internal xref">Section 6.4</a>) are provisional,
+        and each recipient chooses the minimum it accepts.<a href="#section-11.6-1" class="pilcrow">¶</a></p>
+<p id="section-11.6-2">Because the stamp is memory-hard, checking one also costs one
+        Argon2id evaluation at the memory and passes the stamp states. A
+        sender could state parameters far above what anyone needs, to make
+        checking expensive; readers refuse an envelope's stamp above their
+        ceiling, and skip chain stamps above it. A disk with a long chain
+        costs its reader one evaluation per hop if every stamp is checked.
+        Readers bound this with their own ceiling on chain length and
+        <span class="bcp14">MAY</span> check only the envelope's stamp (<a href="#stamp-checking" class="auto internal xref">Section 8.5</a>). A recipient checks the envelope's
         signature and stamp before decrypting or inflating anything (<a href="#receiving" class="auto internal xref">Section 8.4</a>), so junk addressed to it costs one signature
-        check and one stamp check to refuse.<a href="#section-11.5-2" class="pilcrow">¶</a></p>
+        check and one stamp check to refuse.<a href="#section-11.6-2" class="pilcrow">¶</a></p>
 </section>
 </div>
 <div id="sec-strictness">
-<section id="section-11.6">
+<section id="section-11.7">
         <h3 id="name-signature-strictness">
-<a href="#section-11.6" class="section-number selfRef">11.6. </a><a href="#name-signature-strictness" class="section-name selfRef">Signature Strictness</a>
+<a href="#section-11.7" class="section-number selfRef">11.7. </a><a href="#name-signature-strictness" class="section-name selfRef">Signature Strictness</a>
         </h3>
-<p id="section-11.6-1">Readers that disagree on which Ed25519 signatures are valid could
-        disagree on whether a disk is valid, and so on who holds it. Readers
-        <span class="bcp14">MUST</span> verify signatures by the rule in <a href="#valid-signature" class="auto internal xref">Section 3.3</a>. Libraries that check the cofactorless
+<p id="section-11.7-1">Readers that disagree on which signatures are valid could disagree
+        on whether a disk is valid, and so on who holds it. Each suite
+        therefore fixes its verification rule exactly. Readers
+        <span class="bcp14">MUST</span> verify suite 1 signatures by the rule in <a href="#valid-signature" class="auto internal xref">Section 3.4.2</a>. Libraries that check the cofactorless
         equation, or refuse an R with a small-order component, differ from it
         at the edges: a signature crafted with a small-order component in R
         verifies under the cofactored rule and fails under the cofactorless
-        one. Signatures produced by an honest signer verify under both.<a href="#section-11.6-1" class="pilcrow">¶</a></p>
-<p id="section-11.6-2">Public keys of less than full order are refused everywhere a key
-        appears (<a href="#valid-key" class="auto internal xref">Section 3.2</a>), which also keeps small-order
-        points out of X25519 key agreement.<a href="#section-11.6-2" class="pilcrow">¶</a></p>
+        one. Signatures produced by an honest signer verify under both.<a href="#section-11.7-1" class="pilcrow">¶</a></p>
+<p id="section-11.7-2">Suite 1 public keys of less than full order are refused everywhere
+        a key appears (<a href="#valid-key" class="auto internal xref">Section 3.4.1</a>), which also keeps
+        small-order points out of X25519 key agreement.<a href="#section-11.7-2" class="pilcrow">¶</a></p>
 </section>
 </div>
 <div id="sec-decompress">
-<section id="section-11.7">
+<section id="section-11.8">
         <h3 id="name-decompression-and-parsing-l">
-<a href="#section-11.7" class="section-number selfRef">11.7. </a><a href="#name-decompression-and-parsing-l" class="section-name selfRef">Decompression and Parsing Limits</a>
+<a href="#section-11.8" class="section-number selfRef">11.8. </a><a href="#name-decompression-and-parsing-l" class="section-name selfRef">Decompression and Parsing Limits</a>
         </h3>
-<p id="section-11.7-1">A small DEFLATE stream can inflate to a very large output. The
-        state has fixed-size records and a volume with hard limits, so a
-        reader knows the most it can need: the genesis, the hops up to its own
-        ceiling, one label record, and the largest volume (a 4-byte README
-        length, a 2-byte count, 224 entries of at most 1 + 255 + 8 + 4 bytes,
-        and 1,474,560 bytes of README and data). A reader bounds inflation by
-        that (<a href="#deflate" class="auto internal xref">Section 4.3</a>) and refuses lengths beyond the limits
-        as it reads them, before allocating for them. The format leaves the
-        chain length unbounded; the generating implementation refuses more
-        than 100,000 hops.<a href="#section-11.7-1" class="pilcrow">¶</a></p>
-<p id="section-11.7-2">Wrappers do not nest (<a href="#wrap-detect" class="auto internal xref">Section 9.3</a>), but a zip
+<p id="section-11.8-1">A small DEFLATE stream can inflate to a very large output. Every
+        length in the state is read before what it measures, and the volume
+        has hard limits, so a reader can know the most it will accept: the
+        genesis, the hops up to its own ceilings on their number and size,
+        one label record, and the largest volume (a 4-byte README length, a
+        2-byte count, 224 entries of at most 1 + 255 + 8 + 4 bytes, and
+        1,474,560 bytes of README and data). A reader bounds inflation by that
+        (<a href="#deflate" class="auto internal xref">Section 4.3</a>) and refuses lengths beyond its ceilings as
+        it reads them, before allocating for them. The format bounds keys,
+        signatures and stamps only by their u16 lengths and leaves the chain
+        unbounded; the generating implementation refuses more than 100,000
+        hops, any key, signature or stamp over 16,384 bytes, and hops that add
+        up to more than 64 MiB.<a href="#section-11.8-1" class="pilcrow">¶</a></p>
+<p id="section-11.8-2">Wrappers do not nest (<a href="#wrap-detect" class="auto internal xref">Section 9.3</a>), but a zip
         entry or armored text can still be large. Readers can set their own
         ceiling on the size of a file taken out of a zip or decoded from
-        armored text.<a href="#section-11.7-2" class="pilcrow">¶</a></p>
+        armored text.<a href="#section-11.8-2" class="pilcrow">¶</a></p>
 </section>
 </div>
 <div id="sec-rtf">
-<section id="section-11.8">
+<section id="section-11.9">
         <h3 id="name-the-readme-never-fetches-or">
-<a href="#section-11.8" class="section-number selfRef">11.8. </a><a href="#name-the-readme-never-fetches-or" class="section-name selfRef">The README Never Fetches or Runs Anything</a>
+<a href="#section-11.9" class="section-number selfRef">11.9. </a><a href="#name-the-readme-never-fetches-or" class="section-name selfRef">The README Never Fetches or Runs Anything</a>
         </h3>
-<p id="section-11.8-1">RTF can embed pictures and objects, refer to external files, and
+<p id="section-11.9-1">RTF can embed pictures and objects, refer to external files, and
         carry fields. A reader of this format shows only the listed subset
         (<a href="#readme-show" class="auto internal xref">Section 7.1</a>), never fetches anything and never runs
         anything (<a href="#readme-reader-rules" class="auto internal xref">Section 7.2</a>). A reader built on a
         general-purpose RTF importer risks doing either; implementations are
         advised to use a reader that follows <a href="#readme-reading" class="auto internal xref">Section 7.3</a>
         rather than a platform's RTF importer. Embedded pictures and objects
-        are never shown.<a href="#section-11.8-1" class="pilcrow">¶</a></p>
-<p id="section-11.8-2">The exact reading rules (<a href="#readme-reading" class="auto internal xref">Section 7.3</a>) exist so
+        are never shown.<a href="#section-11.9-1" class="pilcrow">¶</a></p>
+<p id="section-11.9-2">The exact reading rules (<a href="#readme-reading" class="auto internal xref">Section 7.3</a>) exist so
         that every reader shows the same text for the same bytes; a reader
         that departs from them can show a README differently from the way
-        another reader shows it.<a href="#section-11.8-2" class="pilcrow">¶</a></p>
+        another reader shows it.<a href="#section-11.9-2" class="pilcrow">¶</a></p>
 </section>
 </div>
 <div id="sec-links">
-<section id="section-11.9">
+<section id="section-11.10">
         <h3 id="name-links">
-<a href="#section-11.9" class="section-number selfRef">11.9. </a><a href="#name-links" class="section-name selfRef">Links</a>
+<a href="#section-11.10" class="section-number selfRef">11.10. </a><a href="#name-links" class="section-name selfRef">Links</a>
         </h3>
-<p id="section-11.9-1">Only http, https and mailto links are live, and only when their
+<p id="section-11.10-1">Only http, https and mailto links are live, and only when their
         address holds no character at or below U+0020 and none of
         " &lt; &gt; \ { }. Every other field result is shown as plain text. The
         text shown for a link is chosen by the sender and need not match its
-        address, so a reader shows where a link goes before following it.<a href="#section-11.9-1" class="pilcrow">¶</a></p>
+        address, so a reader shows where a link goes before following it.<a href="#section-11.10-1" class="pilcrow">¶</a></p>
 </section>
 </div>
 <div id="sec-names">
-<section id="section-11.10">
+<section id="section-11.11">
         <h3 id="name-attachment-names">
-<a href="#section-11.10" class="section-number selfRef">11.10. </a><a href="#name-attachment-names" class="section-name selfRef">Attachment Names</a>
+<a href="#section-11.11" class="section-number selfRef">11.11. </a><a href="#name-attachment-names" class="section-name selfRef">Attachment Names</a>
         </h3>
-<p id="section-11.10-1">An attachment's name is chosen by whoever wrote the disk, and the
+<p id="section-11.11-1">An attachment's name is chosen by whoever wrote the disk, and the
         name rules (<a href="#volume" class="auto internal xref">Section 6.6</a>) allow far more than most file
-        systems or users expect. A name can hold:<a href="#section-11.10-1" class="pilcrow">¶</a></p>
+        systems or users expect. A name can hold:<a href="#section-11.11-1" class="pilcrow">¶</a></p>
 <ul class="normal">
-<li class="normal" id="section-11.10-2.1">bidirectional controls such as U+202E RIGHT-TO-LEFT OVERRIDE,
+<li class="normal" id="section-11.11-2.1">bidirectional controls such as U+202E RIGHT-TO-LEFT OVERRIDE,
           which can make "invoice" followed by U+202E and "fdp.exe" display
-          as a name ending in ".pdf" while it ends in ".exe";<a href="#section-11.10-2.1" class="pilcrow">¶</a>
+          as a name ending in ".pdf" while it ends in ".exe";<a href="#section-11.11-2.1" class="pilcrow">¶</a>
 </li>
-          <li class="normal" id="section-11.10-2.2">C1 controls (U+0080 to U+009F), U+FEFF and other invisible or
-          format characters;<a href="#section-11.10-2.2" class="pilcrow">¶</a>
+          <li class="normal" id="section-11.11-2.2">C1 controls (U+0080 to U+009F), U+FEFF and other invisible or
+          format characters;<a href="#section-11.11-2.2" class="pilcrow">¶</a>
 </li>
-          <li class="normal" id="section-11.10-2.3">names reserved on Windows (CON, PRN, AUX, NUL, COM1 to COM9,
+          <li class="normal" id="section-11.11-2.3">names reserved on Windows (CON, PRN, AUX, NUL, COM1 to COM9,
           LPT1 to LPT9, with or without an extension) and characters Windows
           does not allow in file names (":", "*", "?", '"', "&lt;", "&gt;",
-          "|");<a href="#section-11.10-2.3" class="pilcrow">¶</a>
+          "|");<a href="#section-11.11-2.3" class="pilcrow">¶</a>
 </li>
-          <li class="normal" id="section-11.10-2.4">a leading dot, which hides a file on many systems, and trailing
-          dots or spaces, which Windows removes;<a href="#section-11.10-2.4" class="pilcrow">¶</a>
+          <li class="normal" id="section-11.11-2.4">a leading dot, which hides a file on many systems, and trailing
+          dots or spaces, which Windows removes;<a href="#section-11.11-2.4" class="pilcrow">¶</a>
 </li>
-          <li class="normal" id="section-11.10-2.5">up to 255 bytes, which can exceed the limit of a file system or
-          of a path once a folder is added;<a href="#section-11.10-2.5" class="pilcrow">¶</a>
+          <li class="normal" id="section-11.11-2.5">up to 255 bytes, which can exceed the limit of a file system or
+          of a path once a folder is added;<a href="#section-11.11-2.5" class="pilcrow">¶</a>
 </li>
-          <li class="normal" id="section-11.10-2.6">names that differ only in case or in Unicode normalization,
-          which are distinct on a disk but collide on many file systems.<a href="#section-11.10-2.6" class="pilcrow">¶</a>
+          <li class="normal" id="section-11.11-2.6">names that differ only in case or in Unicode normalization,
+          which are distinct on a disk but collide on many file systems.<a href="#section-11.11-2.6" class="pilcrow">¶</a>
 </li>
         </ul>
-<p id="section-11.10-3">An application that saves an attachment as a file should treat the
+<p id="section-11.11-3">An application that saves an attachment as a file should treat the
         name as untrusted input: check it against the rules of the file system
         it writes to, and refuse or change a name that is not allowed there,
         not leave the system to reinterpret it; never write outside the
@@ -3145,32 +3410,32 @@ colour = palette[diskId[0] mod 10]
         "\", "." and ".."; not overwrite an existing file without asking;
         show the name with bidirectional and invisible characters made
         visible or removed; and not choose how to open a file from a name
-        that displays differently from its bytes.<a href="#section-11.10-3" class="pilcrow">¶</a></p>
+        that displays differently from its bytes.<a href="#section-11.11-3" class="pilcrow">¶</a></p>
 </section>
 </div>
 <div id="sec-keys">
-<section id="section-11.11">
+<section id="section-11.12">
         <h3 id="name-key-loss-and-compromise">
-<a href="#section-11.11" class="section-number selfRef">11.11. </a><a href="#name-key-loss-and-compromise" class="section-name selfRef">Key Loss and Compromise</a>
+<a href="#section-11.12" class="section-number selfRef">11.12. </a><a href="#name-key-loss-and-compromise" class="section-name selfRef">Key Loss and Compromise</a>
         </h3>
-<p id="section-11.11-1">The format has no mechanism for key recovery or revocation, because
+<p id="section-11.12-1">The format has no mechanism for key recovery or revocation, because
         there is no party to recover from or to revoke with. A user who loses
         a secret key cannot move the disks that key holds and cannot open
         sealed disks addressed to it. Anyone who obtains a secret key can sign
         hops as that key, including hops of disks it holds, and can open every
         sealed disk addressed to it, including ones captured earlier: sealing
         uses the recipient's long-term key, so it does not provide forward
-        secrecy against compromise of that key.<a href="#section-11.11-1" class="pilcrow">¶</a></p>
+        secrecy against compromise of that key.<a href="#section-11.12-1" class="pilcrow">¶</a></p>
 </section>
 </div>
 <div id="sec-other">
-<section id="section-11.12">
+<section id="section-11.13">
         <h3 id="name-other-properties">
-<a href="#section-11.12" class="section-number selfRef">11.12. </a><a href="#name-other-properties" class="section-name selfRef">Other Properties</a>
+<a href="#section-11.13" class="section-number selfRef">11.13. </a><a href="#name-other-properties" class="section-name selfRef">Other Properties</a>
         </h3>
-<p id="section-11.12-1">Claimed times are not ordered or bounded by anything. The contents
+<p id="section-11.13-1">Claimed times are not ordered or bounded by anything. The contents
         of a disk at rest are not signed until it is next sent. These and
-        other properties are listed in <a href="#known" class="auto internal xref">Appendix B</a>.<a href="#section-11.12-1" class="pilcrow">¶</a></p>
+        other properties are listed in <a href="#known" class="auto internal xref">Appendix B</a>.<a href="#section-11.13-1" class="pilcrow">¶</a></p>
 </section>
 </div>
 </section>
@@ -3235,16 +3500,17 @@ colour = palette[diskId[0] mod 10]
         fixed subset of it and never fetch or run anything it names. A file
         may hold attached files of any type, which are data to be handled by
         the receiving system's own rules for such files. Files are
-        compressed; readers bound decompression as described in <a href="#deflate" class="auto internal xref">Section 4.3</a>. Integrity and authenticity come from Ed25519
-        signatures; confidentiality in transit comes from sealing with
-        X25519, HKDF-SHA256 and ChaCha20-Poly1305.<a href="#section-13-2.12" class="pilcrow">¶</a>
+        compressed; readers bound decompression as described in <a href="#deflate" class="auto internal xref">Section 4.3</a>. Integrity and authenticity come from signatures,
+        and confidentiality in transit from sealing, under numbered suites;
+        suite 1 is Ed25519 with X25519, HKDF-SHA256 and
+        ChaCha20-Poly1305.<a href="#section-13-2.12" class="pilcrow">¶</a>
 </dd>
         <dd class="break"></dd>
 <dt id="section-13-2.13">Interoperability considerations:</dt>
         <dd style="margin-left: 1.5em" id="section-13-2.14">The same file may also travel as armored text or inside a zip
         archive (<a href="#wrappers" class="auto internal xref">Section 9</a>); readers are expected to accept
-        all three forms. Readers refuse a format version they do not
-        know.<a href="#section-13-2.14" class="pilcrow">¶</a>
+        all three forms. Readers refuse a format version, suite or stamp kind
+        they do not know as unsupported.<a href="#section-13-2.14" class="pilcrow">¶</a>
 </dd>
         <dd class="break"></dd>
 <dt id="section-13-2.15">Published specification:</dt>
@@ -3305,8 +3571,8 @@ colour = palette[diskId[0] mod 10]
 </dl>
 <p id="section-13-3">This document requests no IANA actions. The format's
       domain-separation strings (<a href="#tags" class="auto internal xref">Section 2.3</a>), key text prefixes
-      (<a href="#key-text" class="auto internal xref">Section 3.1</a>) and armor markers (<a href="#wrap-text" class="auto internal xref">Section 9.1</a>) are fixed by this document and need no
-      registry.<a href="#section-13-3" class="pilcrow">¶</a></p>
+      (<a href="#key-text" class="auto internal xref">Section 3.3</a>) and armor markers (<a href="#wrap-text" class="auto internal xref">Section 9.1</a>) are fixed by this document and need no registry.
+      Suite numbers (<a href="#suites" class="auto internal xref">Section 3.1</a>) and stamp kinds (<a href="#stamp" class="auto internal xref">Section 6.4</a>) are assigned by revisions of this document.<a href="#section-13-3" class="pilcrow">¶</a></p>
 </section>
 </div>
 <section id="section-14">
@@ -3416,10 +3682,11 @@ colour = palette[diskId[0] mod 10]
 <a href="#appendix-A.1" class="section-number selfRef">A.1. </a><a href="#name-disk-vectors" class="section-name selfRef">Disk Vectors</a>
         </h3>
 <p id="appendix-A.1-1">vectors.json has these members.<a href="#appendix-A.1-1" class="pilcrow">¶</a></p>
-<p id="appendix-A.1-2">"keys" holds two test keys, "alice" and "bob", made from public
-        seeds. Each has "seed", "secretText" (the secret key text), "public"
-        (the 32-byte public key), "publicText" (the public key text),
-        "x25519Secret" and "x25519Public" (<a href="#x25519" class="auto internal xref">Section 3.4</a>). These keys
+<p id="appendix-A.1-2">"keys" holds two test keys, "alice" and "bob", suite 1 keys made
+        from public seeds. Each has "suite", "seed", "secretText" (the secret
+        key text), "public" (the 32-byte public key), "encoded" (the key as
+        records write it, <a href="#encodings" class="auto internal xref">Section 3.2</a>), "publicText" (the
+        public key text), "x25519Secret" and "x25519Public" (<a href="#x25519" class="auto internal xref">Section 3.4.3</a>). These keys
         are for testing only and are never to be used for anything else.<a href="#appendix-A.1-2" class="pilcrow">¶</a></p>
 <p id="appendix-A.1-3">"disks" is a list with one entry per file. An entry for a disk file
         has:<a href="#appendix-A.1-3" class="pilcrow">¶</a></p>
@@ -3443,11 +3710,12 @@ colour = palette[diskId[0] mod 10]
 </dd>
           <dd class="break"></dd>
 <dt id="appendix-A.1-4.9">genesis:</dt>
-          <dd style="margin-left: 1.5em" id="appendix-A.1-4.10">"bytes" (all 120), "maker" and "time";<a href="#appendix-A.1-4.10" class="pilcrow">¶</a>
+          <dd style="margin-left: 1.5em" id="appendix-A.1-4.10">"bytes" (the whole record), "maker" (its key
+          encoding) and "time";<a href="#appendix-A.1-4.10" class="pilcrow">¶</a>
 </dd>
           <dd class="break"></dd>
 <dt id="appendix-A.1-4.11">holder:</dt>
-          <dd style="margin-left: 1.5em" id="appendix-A.1-4.12">the holder's public key;<a href="#appendix-A.1-4.12" class="pilcrow">¶</a>
+          <dd style="margin-left: 1.5em" id="appendix-A.1-4.12">the holder's key encoding;<a href="#appendix-A.1-4.12" class="pilcrow">¶</a>
 </dd>
           <dd class="break"></dd>
 <dt id="appendix-A.1-4.13">hops:</dt>
@@ -3456,9 +3724,10 @@ colour = palette[diskId[0] mod 10]
 </dd>
           <dd class="break"></dd>
 <dt id="appendix-A.1-4.15">label:</dt>
-          <dd style="margin-left: 1.5em" id="appendix-A.1-4.16">"setter", "setAt", "pixelsSha256" (SHA-256 of the
-          307,200 pixel bytes) and "recordSha256" (SHA-256 of the whole
-          record, the value a hop's details hold as labelHash);<a href="#appendix-A.1-4.16" class="pilcrow">¶</a>
+          <dd style="margin-left: 1.5em" id="appendix-A.1-4.16">"setter" (its key encoding), "setAt",
+          "pixelsSha256" (SHA-256 of the 307,200 pixel bytes) and
+          "recordSha256" (SHA-256 of the whole record, the value a hop's
+          details hold as labelHash);<a href="#appendix-A.1-4.16" class="pilcrow">¶</a>
 </dd>
           <dd class="break"></dd>
 <dt id="appendix-A.1-4.17">volume:</dt>
@@ -3475,10 +3744,12 @@ colour = palette[diskId[0] mod 10]
 </dd>
           <dd class="break"></dd>
 <dt id="appendix-A.1-6.3">hop:</dt>
-          <dd style="margin-left: 1.5em" id="appendix-A.1-6.4">the envelope's hop: "bytes", "from", "to",
-          "commitment", "time", "nonce", "hash" (of the 176 bytes),
-          "signedMessage" (the tag followed by bytes 0..112) and "stampHash"
-          (the Argon2id output h);<a href="#appendix-A.1-6.4" class="pilcrow">¶</a>
+          <dd style="margin-left: 1.5em" id="appendix-A.1-6.4">the envelope's hop: "bytes", "from" and "to" (key
+          encodings), "commitment", "time", "stamp" (the whole stamp
+          encoding, with "kind", "memoryKiB", "passes", "bits" and "nonce"),
+          "hash" (of the whole hop), "signedMessage" (the tag followed by the
+          hop's bytes before its signature) and "stampHash" (the Argon2id
+          output h);<a href="#appendix-A.1-6.4" class="pilcrow">¶</a>
 </dd>
           <dd class="break"></dd>
 <dt id="appendix-A.1-6.5">details:</dt>
@@ -3505,7 +3776,7 @@ colour = palette[diskId[0] mod 10]
         sealing: "ephemeralPublic", "recipientX25519" (recipientX), "shared",
         "hkdfSalt", "hkdfInfo", "key", "aad" (header and hop),
         "deflatedStateLength" (the length of the deflated state, so
-        payloadLength minus 48), and "openWith", the name of the key that
+        payloadLength minus 48 for suite 1), and "openWith", the name of the key that
         opens it. The ephemeral secret is not given, so sealing can be checked
         against the vectors only from the opening side.<a href="#appendix-A.1-7" class="pilcrow">¶</a></p>
 <p id="appendix-A.1-8">The entry for received‑by‑bob.floppy also has "from", a
@@ -3514,9 +3785,9 @@ colour = palette[diskId[0] mod 10]
         that key gives this disk.<a href="#appendix-A.1-8" class="pilcrow">¶</a></p>
 <p id="appendix-A.1-9">The disk files are:<a href="#appendix-A.1-9" class="pilcrow">¶</a></p>
 <span id="name-disk-vector-files"></span><div id="vector-files">
-<table class="center" id="table-7">
+<table class="center" id="table-8">
           <caption>
-<a href="#table-7" class="selfRef">Table 7</a>:
+<a href="#table-8" class="selfRef">Table 8</a>:
 <a href="#name-disk-vector-files" class="selfRef">Disk Vector Files</a>
           </caption>
 <thead>
@@ -3570,9 +3841,9 @@ colour = palette[diskId[0] mod 10]
         disk file they unwrap to) and "form" (how it is wrapped). Each unwraps
         to the bytes of sealed‑to‑bob.floppy:<a href="#appendix-A.1-11" class="pilcrow">¶</a></p>
 <span id="name-wrapper-vector-files"></span><div id="vector-wrappers">
-<table class="center" id="table-8">
+<table class="center" id="table-9">
           <caption>
-<a href="#table-8" class="selfRef">Table 8</a>:
+<a href="#table-9" class="selfRef">Table 9</a>:
 <a href="#name-wrapper-vector-files" class="selfRef">Wrapper Vector Files</a>
           </caption>
 <thead>
@@ -3597,57 +3868,74 @@ colour = palette[diskId[0] mod 10]
           </tbody>
         </table>
 </div>
-<p id="appendix-A.1-13">"invalid" lists files that must be refused when the key named in
-        "receiveAs" receives them, each with "file" and "why":<a href="#appendix-A.1-13" class="pilcrow">¶</a></p>
+<p id="appendix-A.1-13">"unsupported" lists files that a reader implementing only suite 1
+        and stamp kind 1 must parse and then refuse as unsupported, each with
+        "file", "why" and "load" (true if the file is at rest and is loaded,
+        false if it is received as the key named in "receiveAs"):<a href="#appendix-A.1-13" class="pilcrow">¶</a></p>
 <ul class="normal">
-<li class="normal" id="appendix-A.1-14.1">bad‑tampered.floppy: one byte of the sealed payload is
-          changed, so it does not open.<a href="#appendix-A.1-14.1" class="pilcrow">¶</a>
-</li>
-          <li class="normal" id="appendix-A.1-14.2">bad‑signature.floppy: the hop's signature has one bit
-          changed.<a href="#appendix-A.1-14.2" class="pilcrow">¶</a>
-</li>
-          <li class="normal" id="appendix-A.1-14.3">bad‑stamp.floppy: the hop is validly signed, but its nonce
-          does not give a stamp with 5 leading zero bits.<a href="#appendix-A.1-14.3" class="pilcrow">¶</a>
-</li>
-          <li class="normal" id="appendix-A.1-14.4">sealed‑to‑bob.floppy received as alice: it is
-          addressed to bob, and alice cannot open it.<a href="#appendix-A.1-14.4" class="pilcrow">¶</a>
-</li>
-          <li class="normal" id="appendix-A.1-14.5">bad‑old‑label.floppy: after bob set his own label,
-          alice put her earlier label record back; label rule 4 fails at
-          hop 2.<a href="#appendix-A.1-14.5" class="pilcrow">¶</a>
-</li>
-          <li class="normal" id="appendix-A.1-14.6">bad‑commitment.floppy: sent open; the hop is validly
-          signed and stamped, but one byte of the salt in the carried
-          details is changed, so they do not hash to its "commitment"
-          (<a href="#receiving" class="auto internal xref">Section 8.4</a>, step 5).<a href="#appendix-A.1-14.6" class="pilcrow">¶</a>
-</li>
-          <li class="normal" id="appendix-A.1-14.7">bad‑prev.floppy: sent open; the hop is validly signed and
-          stamped and its details hash to its "commitment", but their "prev"
-          is 32 zero bytes, not the carried disk's tip (<a href="#receiving" class="auto internal xref">Section 8.4</a>, step 5).<a href="#appendix-A.1-14.7" class="pilcrow">¶</a>
+<li class="normal" id="appendix-A.1-14.1">unknown‑suite.floppy: at rest; alice made it and handed it
+          to a key of suite 254, which handed it to bob. Suite 254 is used
+          only in these vectors: its key is 32 bytes and its signature 64
+          bytes of no meaning. Rules 1 and the first hop of rule 2 pass; the
+          second hop's signature is by a key of a suite the reader does not
+          implement.<a href="#appendix-A.1-14.1" class="pilcrow">¶</a>
 </li>
         </ul>
-<p id="appendix-A.1-15">"badKeys" lists key texts that must be refused, each with "text"
-        and "why": the neutral point, a point of order 2, a value that is not
-        a point on the curve, a key text whose checksum does not
-        match, and a key text with a Kelvin sign (U+212A) in place of a "k",
-        which is outside the alphabet because only ASCII letters fold
-        (<a href="#key-text" class="auto internal xref">Section 3.1</a>).<a href="#appendix-A.1-15" class="pilcrow">¶</a></p>
-<p id="appendix-A.1-16">"badSignatures" lists signatures, each with "publicKey", "message",
+<p id="appendix-A.1-15">"invalid" lists files that must be refused when the key named in
+        "receiveAs" receives them, each with "file" and "why":<a href="#appendix-A.1-15" class="pilcrow">¶</a></p>
+<ul class="normal">
+<li class="normal" id="appendix-A.1-16.1">bad‑tampered.floppy: one byte of the sealed payload is
+          changed, so it does not open.<a href="#appendix-A.1-16.1" class="pilcrow">¶</a>
+</li>
+          <li class="normal" id="appendix-A.1-16.2">bad‑signature.floppy: the hop's signature has one bit
+          changed.<a href="#appendix-A.1-16.2" class="pilcrow">¶</a>
+</li>
+          <li class="normal" id="appendix-A.1-16.3">bad‑stamp.floppy: the hop is validly signed, but its nonce
+          does not give a stamp with 5 leading zero bits.<a href="#appendix-A.1-16.3" class="pilcrow">¶</a>
+</li>
+          <li class="normal" id="appendix-A.1-16.4">sealed‑to‑bob.floppy received as alice: it is
+          addressed to bob, and alice cannot open it.<a href="#appendix-A.1-16.4" class="pilcrow">¶</a>
+</li>
+          <li class="normal" id="appendix-A.1-16.5">bad‑old‑label.floppy: after bob set his own label,
+          alice put her earlier label record back; label rule 4 fails at
+          hop 2.<a href="#appendix-A.1-16.5" class="pilcrow">¶</a>
+</li>
+          <li class="normal" id="appendix-A.1-16.6">bad‑commitment.floppy: sent open; the hop is validly
+          signed and stamped, but one byte of the salt in the carried
+          details is changed, so they do not hash to its "commitment"
+          (<a href="#receiving" class="auto internal xref">Section 8.4</a>, step 5).<a href="#appendix-A.1-16.6" class="pilcrow">¶</a>
+</li>
+          <li class="normal" id="appendix-A.1-16.7">bad‑prev.floppy: sent open; the hop is validly signed and
+          stamped and its details hash to its "commitment", but their "prev"
+          is 32 zero bytes, not the carried disk's tip (<a href="#receiving" class="auto internal xref">Section 8.4</a>, step 5).<a href="#appendix-A.1-16.7" class="pilcrow">¶</a>
+</li>
+        </ul>
+<p id="appendix-A.1-17">"badKeys" lists key texts that must be refused, each with "text",
+        "why" and "unsupported" (true for the one that is refused as
+        unsupported rather than as bad): the neutral point, a point of order
+        2, a value that is not a point on the curve, a key text whose
+        checksum does not match, a key text with a Kelvin sign (U+212A) in
+        place of a "k", which is outside the alphabet because only ASCII
+        letters fold (<a href="#key-text" class="auto internal xref">Section 3.3</a>), suite 0, a version 2 key
+        text (62 characters, with no suite byte), and a well-formed key text
+        of suite 254, which is unsupported.<a href="#appendix-A.1-17" class="pilcrow">¶</a></p>
+<p id="appendix-A.1-18">"badSignatures" lists signatures, each with "publicKey", "message",
         "signature", "valid" and "why": a good signature, and the same
-        signature with L added to S, which is not valid.<a href="#appendix-A.1-16" class="pilcrow">¶</a></p>
-<p id="appendix-A.1-17">"stamp" is one Argon2id input and output: "password", "salt",
-        "hash" and "leadingZeroBits", with "about" giving the parameters.<a href="#appendix-A.1-17" class="pilcrow">¶</a></p>
-<p id="appendix-A.1-18">To use them, an implementation derives each key from its seed and
+        signature with L added to S, which is not valid.<a href="#appendix-A.1-18" class="pilcrow">¶</a></p>
+<p id="appendix-A.1-19">"stamp" is one Argon2id input and output: "password", "salt",
+        "hash" and "leadingZeroBits", with "about" giving the parameters.<a href="#appendix-A.1-19" class="pilcrow">¶</a></p>
+<p id="appendix-A.1-20">To use them, an implementation derives each key from its seed and
         compares every derived value; reads each disk file and compares every
         listed value; receives each file in transit as the named key and,
         for the sealed file, compares the result with received‑by‑bob.floppy;
-        unwraps each wrapper; refuses every file under "invalid" when
-        received as the named key; refuses every key under "badKeys"; checks
+        unwraps each wrapper; refuses every file under "unsupported" as
+        unsupported; refuses every file under "invalid" when received as the
+        named key; refuses every key under "badKeys"; checks
         each signature under "badSignatures" against its "valid" value; and
         computes the stamp hash. A writer can be checked by making disks and
         having another implementation read them, since sealing and genesis
         use fresh random bytes and so do not reproduce the files byte for
-        byte.<a href="#appendix-A.1-18" class="pilcrow">¶</a></p>
+        byte.<a href="#appendix-A.1-20" class="pilcrow">¶</a></p>
 </section>
 </div>
 <div id="vectors-rtf">
@@ -3716,7 +4004,7 @@ colour = palette[diskId[0] mod 10]
 <div id="known-strictness">Signature strictness:</div>
         </dt>
 <dd style="margin-left: 1.5em" id="appendix-B-1.14">Readers that disagree on which Ed25519 signatures are valid could
-        disagree on whether a disk is valid. The rule in <a href="#valid-signature" class="auto internal xref">Section 3.3</a> is the one to follow; libraries that check
+        disagree on whether a disk is valid. The rule in <a href="#valid-signature" class="auto internal xref">Section 3.4.2</a> is the one to follow; libraries that check
         the cofactorless equation, or refuse an R with a small-order
         component, differ from it at the edges.<a href="#appendix-B-1.14" class="pilcrow">¶</a>
 </dd>
@@ -3724,8 +4012,18 @@ colour = palette[diskId[0] mod 10]
 <dt id="appendix-B-1.15">
 <div id="known-chain-length">Chain length:</div>
         </dt>
-<dd style="margin-left: 1.5em" id="appendix-B-1.16">Unbounded by the format. Readers set their own ceiling; the
-        generating implementation refuses more than 100,000 hops.<a href="#appendix-B-1.16" class="pilcrow">¶</a>
+<dd style="margin-left: 1.5em" id="appendix-B-1.16">Unbounded by the format. Readers set their own ceilings; the
+        generating implementation refuses more than 100,000 hops, or hops that
+        add up to more than 64 MiB.<a href="#appendix-B-1.16" class="pilcrow">¶</a>
+</dd>
+        <dd class="break"></dd>
+<dt id="appendix-B-1.17">Weakest suite:</dt>
+        <dd style="margin-left: 1.5em" id="appendix-B-1.18">A disk's history is only as strong as the weakest suite in its
+        chain (<a href="#sec-suites" class="auto internal xref">Section 11.4</a>).<a href="#appendix-B-1.18" class="pilcrow">¶</a>
+</dd>
+        <dd class="break"></dd>
+<dt id="appendix-B-1.19">New suite, new key:</dt>
+        <dd style="margin-left: 1.5em" id="appendix-B-1.20">Changing suites means a new key and a new identity.<a href="#appendix-B-1.20" class="pilcrow">¶</a>
 </dd>
       <dd class="break"></dd>
 </dl>

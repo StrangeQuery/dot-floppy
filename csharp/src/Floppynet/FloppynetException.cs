@@ -6,6 +6,8 @@ public enum DiskError
     Malformed,
     /// <summary>A newer or unknown format version.</summary>
     UnsupportedVersion,
+    /// <summary>A key of a suite, or a stamp of a kind, that this reader does not implement. A newer reader may accept it.</summary>
+    Unsupported,
     BadKey,
     BadSignature,
     BadStamp,
